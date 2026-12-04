@@ -1,0 +1,96 @@
+# DeepSeek Harness plugins for the sf-skills collection
+
+Every Claude Code plugin under [`plugins/builder/`](../builder) now has a DSH
+counterpart here. A Claude Code plugin is *data* — skill folders, slash-command
+markdown, agent personas, hook declarations and MCP servers — while a DSH plugin
+is *a module that claims that data through DSH services*. These bundles are the
+claim: nothing is copied out of `plugins/builder/`, and an upstream edit reaches
+DSH on the next activation without a rebuild.
+
+- 22 bundles, one per upstream plugin, each named `dsh-sf-<slug>`.
+- 175 skills, 15 slash commands, 6 agent personas, 42 hook declarations and
+  4 MCP servers, carried across unchanged; the pilot alone accounts for 38
+  skills, 14 commands, 1 agent, 39 hooks and 4 MCP servers.
+- Zero npm dependencies: everything uses `node:*` only.
+- `plugins/builder/**` is never modified.
+
+## Where each Claude Code concept went
+
+| Claude Code plugin | DSH mechanism | Notes |
+|---|---|---|
+| `skills/<name>/SKILL.md` | `ctx.skills.registerProvider` | One provider per bundle (`sf-<slug>`, rank 600), so a bundle's own skills outrank generic ones. |
+| `commands/<name>.md` | `ctx.commands.register` | `$ARGUMENTS` is substituted by the bundle; the body is delivered as the invoking agent's next turn, because a DSH command may not call the model itself. |
+| `agents/<name>.md` | preset row in `cordis.patch.yml` + persona section | A preset must exist *before* profile activation, so it is generated, not registered at runtime. The agent body becomes the persona prefix; its `tools:` list becomes row grants. |
+| `hooks` in `.claude-plugin/plugin.json` | `tools/pre-execute` policy + agent/session listeners | `pre-execute` is a `waterfall` the tool pipeline **awaits**, so a hook can answer `deny`. `ctx.tools.guard` is synchronous and cannot. Other events map to `agent/created`, `agent/inbox/inserted`, `session/event`, `agent/turn-stopping`, `agent/disposed`. |
+| `.mcp.json` | `@deepseek-ai/dsh-mcp-client` rows | An opt-in server (`salesforce-headless-360`) is a preset row whose config decides, because a profile row's config is frozen at mount. |
+| `.claude-plugin/plugin.json#userConfig` | bundle `Config` | Same keys and the same value sets; enum violations raise through the Standard Schema `~standard` contract. |
+
+## Layout
+
+```
+plugins/dsh/
+├── lib/                     shared runtime (skills, commands, agents, hooks, MCP, YAML)
+├── salesforce-development/  the pilot: hand-built, adds guards/lifecycle/preset/paint
+└── <21 generated bundles>/  index.js + cordis.patch.yml + README.md + locale
+```
+
+The generated bundles copy `lib/` and the four runtime modules, so each bundle
+is self-contained and can be `link:`-installed on its own. They are **generated**
+— do not hand-edit them; change the upstream plugin or
+[`tools/dsh-convert/generate.mjs`](tools/dsh-convert/generate.mjs) and rerun.
+
+## Install
+
+```
+plugin_manager set_plugin { target: "include:sf-salesforce-development", enabled: true }
+```
+
+The row id is `<slug>` for the pilot (`sf-salesforce-development` lives in the
+`include:` entry of the desktop profile) and `sf-<slug>` for generated bundles.
+`application: "applied"` plus `fiberPhase: "active"` is the proof it is running.
+
+For a generated bundle the same call works once the profile lists the package,
+e.g. `"dsh-sf-dx-devops": "link:C:/path/to/plugins/dsh/dx-devops"`.
+
+## Regenerate
+
+```
+cd plugins/dsh
+node tools/dsh-convert/generate.mjs            # all 21 generated bundles
+node tools/dsh-convert/generate.mjs --plugin dx-devops
+node tools/dsh-convert/smoke.mjs               # load every bundle against a stub host
+```
+
+The pilot has its own generators:
+
+```
+node salesforce-development/tools/generate-preset.mjs [--headless-360]
+```
+
+## Verify
+
+```
+cd plugins/dsh
+node --test lib/__tests__/ salesforce-development/__tests__/
+node tools/dsh-convert/smoke.mjs
+```
+
+`smoke.mjs` imports each `index.js`, calls `apply` with a recording context and
+prints what each bundle published. A bundle that fails to load appears with an
+`error` field; a bundle that degrades (for example no `ctx.commands`) appears
+with `warnings`.
+
+## Known gaps
+
+- **Per-agent skill filters.** `agents/*.md` may declare `skills:`; a DSH preset
+  has no per-agent skill filter, so every skill of the bundle is visible.
+- **Painting.** Claude Code paintings (`welcome`, `status`, `discover`) are host
+  rendering; DSH has none, so the pilot runs the upstream script in-process and
+  returns its text.
+- **`hooks/codex-hooks.json`.** These target Codex, not Claude Code, and are not
+  converted.
+- **`shared/hooks/*.py`.** Agentforce helper scripts, not hook declarations.
+- **Production deploy gate.** The pilot's `sf-deploy-gate` hook denies
+  production deploys through `tools/pre-execute`; the 21 generated bundles carry
+  the same adapter, so a bundle whose upstream declares no hooks mounts none.
+

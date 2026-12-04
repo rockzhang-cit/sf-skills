@@ -245,3 +245,10 @@ service-account.json
 deploy-*.log
 deployment_log.txt
 validation_results.json
+
+# Conversion output: DSH plugins generated from plugins/builder.
+# `lib/` and `__tests__/` are ignored globally above, but these are source.
+!plugins/dsh/**/lib/
+!plugins/dsh/**/lib/**
+!plugins/dsh/**/__tests__/
+!plugins/dsh/**/__tests__/**

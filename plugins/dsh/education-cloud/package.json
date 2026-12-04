@@ -1,0 +1,32 @@
+{
+  "name": "dsh-sf-education-cloud",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Salesforce education setup: academic years, semester terms, sessions and registration windows; course migration into LearningCourse; multi-campus institutional hierarchies and BusinessProfile records; admissions FAQs, campus tours and prospective-student enrollment using the packaged StudentRecruitmentAgent.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md",
+    "locale",
+    "lib",
+    "lifecycle.js",
+    "guards.js",
+    "command.js",
+    "preset.js"
+  ],
+  "license": "Apache-2.0"
+}

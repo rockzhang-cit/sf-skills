@@ -1,0 +1,32 @@
+{
+  "name": "dsh-sf-agentforce-adlc",
+  "version": "0.14.0",
+  "private": true,
+  "description": "Agentforce Agent Development Life Cycle — author, discover, scaffold, deploy, test, secure, and optimize .agent files",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md",
+    "locale",
+    "lib",
+    "lifecycle.js",
+    "guards.js",
+    "command.js",
+    "preset.js"
+  ],
+  "license": "Apache-2.0"
+}

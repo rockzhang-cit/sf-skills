@@ -1,0 +1,426 @@
+/**
+ * Salesforce Development for DeepSeek Harness.
+ *
+ * The upstream plugin (`plugins/builder/salesforce-development`) is a Claude
+ * Code / Codex plugin: skills, slash commands, an agent, hooks and MCP servers.
+ * This bundle republishes those components through DSH services instead of
+ * copying them, so the upstream tree stays the only source of truth.
+ *
+ * Components land on DSH like this:
+ *
+ *   skills/            -> ctx.skills.registerProvider (read in place)
+ *   commands/*.md      -> ctx.commands.register     (see ../lib/commands.js)
+ *   agents/*.md        -> @deepseek-ai/dsh-agent-preset (see ./preset.js)
+ *   hooks (plugin.json)-> ctx.tools.guard + lifecycle (see ./hooks.js)
+ *   .mcp.json          -> @deepseek-ai/dsh-mcp-client rows in cordis.patch.yml
+ *
+ * Every component is optional: a profile without `systemPrompt` or
+ * `commands` still loads the skills, because losing the plugin to a missing
+ * optional service would be the worse failure.
+ *
+ * @module dsh-sf-salesforce-development
+ */
+
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { discoverSkills, toProviderItems, getSkill } from '../lib/skills.js'
+import { discoverCommands, registerCommands, commandDefinition } from '../lib/commands.js'
+import { discoverAgents, presetDefinition, personaSection, commandPresetRows } from '../lib/agents.js'
+import { applyLifecycle } from './lifecycle.js'
+import { applyPreToolUseGuards } from './guards.js'
+
+export const name = 'dsh-sf-salesforce-development'
+
+/** Only the skill registry is required; everything else degrades. */
+export const inject = ['skills']
+
+/** Provider name reported on every skill this bundle publishes. */
+export const PROVIDER = 'sf-salesforce-development'
+
+/**
+ * Rank places these skills with user-level skills rather than above the
+ * project's own `AGENTS.md`-scoped tree.
+ */
+export const RANK = 600
+
+/** Upstream plugin directory, relative to the repository root. */
+export const UPSTREAM = 'plugins/builder/salesforce-development'
+
+/**
+ * Locate the repository root from this file's location.
+ *
+ * The bundle lives at `<repo>/plugins/dsh/salesforce-development/index.js`,
+ * so four levels up is the root that holds `plugins/builder`.
+ * @returns the absolute repository root.
+ */
+export function repoRoot() {
+  return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+}
+
+/**
+ * Resolve the upstream plugin directory.
+ * @param configured - `config.sourceDir`, an override for unusual layouts.
+ * @returns the absolute upstream directory.
+ */
+export function upstreamDir(configured) {
+  return typeof configured === 'string' && configured !== ''
+    ? resolve(configured)
+    : join(repoRoot(), UPSTREAM)
+}
+
+/** Default configuration; mirrors `userConfig` in the upstream plugin.json. */
+export const DEFAULT_CONFIG = Object.freeze({
+  sourceDir: undefined,
+  ui_mode: 'full',
+  skills_first: 'enforce',
+  plugin_match_sensitivity: 'standard',
+  headless_360_enabled: 'disabled',
+  /** Off by default: upstream telemetry uploads to a Salesforce endpoint. */
+  telemetry: 'off',
+  /** Off by default: upstream auto-deploy writes to a non-production org. */
+  auto_deploy: 'off',
+  /**
+   * Preset-only: one upstream command body, so an agent preset can publish
+   * this bundle's slash commands into its own subtree (see
+   * `commandPresetRows`). Null on the host row.
+   */
+  command: undefined,
+})
+
+/**
+ * Config values each key accepts, copied from the upstream `userConfig` so a
+ * profile written for Claude Code keeps working unchanged. `telemetry` and
+ * `auto_deploy` are narrower than upstream on purpose (see DEFAULT_CONFIG).
+ */
+const CONFIG_ENUMS = Object.freeze({
+  ui_mode: ['full', 'plain', 'off'],
+  skills_first: ['enforce', 'advisory', 'off'],
+  plugin_match_sensitivity: ['off', 'low', 'standard', 'high'],
+  headless_360_enabled: ['disabled', 'enabled'],
+  // The DSH port uploads nothing unless a later stage wires telemetry, so the
+  // only accepted value documents that guarantee.
+  telemetry: ['off'],
+  auto_deploy: ['off', 'non-production'],
+})
+
+/**
+ * Resolve a raw config value to its effective value.
+ * @param key - config key.
+ * @param value - the user-supplied value, possibly undefined.
+ * @returns the validated value, or the default when absent.
+ */
+function valueOf(key, value) {
+  if (value === undefined || value === null) return DEFAULT_CONFIG[key]
+  const accepted = CONFIG_ENUMS[key]
+  if (accepted !== undefined && !accepted.includes(value)) {
+    throw new TypeError(`${name}: ${key} must be one of ${accepted.join(', ')}; got ${JSON.stringify(value)}`)
+  }
+  return value
+}
+
+/**
+ * The effective configuration for a raw row config.
+ * @param value - user-supplied overrides.
+ * @returns the effective config with every key present.
+ */
+export function resolveConfig(value) {
+  const raw = value ?? {}
+  const config = {}
+  for (const key of Object.keys(DEFAULT_CONFIG)) config[key] = valueOf(key, raw[key])
+  config.sourceDir = valueOf('sourceDir', raw.sourceDir)
+  if (raw.commandBody !== undefined || raw.commandName !== undefined) {
+    if (typeof raw.commandBody !== 'string' || typeof raw.commandName !== 'string') {
+      throw new TypeError(`${name}: commandBody and commandName must both be strings when either is set`)
+    }
+    config.command = Object.freeze({ name: raw.commandName, body: raw.commandBody })
+  }
+  return config
+}
+
+/**
+ * Plugin config schema.
+ *
+ * DSH validates a row's config through the standard-schema protocol, so the
+ * schema must expose `~standard.validate`; without it activation fails with
+ * "Cannot read properties of undefined (reading 'validate')". Plain function
+ * properties keep the standard keywords (`parse`, `validate`, `describe`)
+ * free for callers that expect a schemastery schema.
+ * @param value - user-supplied overrides.
+ * @returns the effective config (the schema applied to a value).
+ */
+export function Config(value) {
+  return resolveConfig(value)
+}
+
+Object.defineProperty(Config, '~standard', {
+  enumerable: true,
+  value: Object.freeze({
+    version: 1,
+    vendor: name,
+    validate: (value) => {
+      try {
+        return { value: resolveConfig(value) }
+      } catch (error) {
+        return { issues: [{ message: error.message, path: [] }] }
+      }
+    },
+  }),
+})
+
+/**
+ * Submit one prompt as an ordinary turn on the invoking agent.
+ *
+ * Slash commands are model instructions, so the handler hands the rendered
+ * body to the agent that received the command. `followup` queues a turn of its
+ * own (DSH may refuse it synchronously while the agent is mid-turn), and
+ * `steer` is the documented fallback that reaches the next step boundary; when
+ * neither exists the command reports failure instead of pretending to run.
+ *
+ * The message is built by shape rather than through
+ * `createUserMessage` from `@deepseek-ai/dsh-llm`: a bundle is loaded by the
+ * host, not linked into it, so upstream packages are not resolvable from this
+ * directory. The shape is the durable `UserMessage` the session log records:
+ * a stable id, `role`, text content, and the `user` producer source.
+ * @param agent - the agent the command arrived on.
+ * @param text - the rendered command body.
+ */
+export function submitPrompt(agent, text) {
+  const message = Object.freeze({
+    id: randomUUID(),
+    role: 'user',
+    content: Object.freeze([Object.freeze({ type: 'text', text })]),
+    source: Object.freeze({ kind: 'user' }),
+  })
+  const inbox = agent?.inbox
+  if (typeof inbox?.followup === 'function') inbox.followup(message)
+  else if (typeof inbox?.steer === 'function') inbox.steer(message)
+  else throw new Error(`${name}: the invoking agent exposes no inbox to receive this command`)
+}
+
+/**
+ * Publish this bundle's components on the host context.
+ *
+ * @param ctx - the plugin's Cordis context.
+ * @param source - absolute upstream plugin directory.
+ * @param config - resolved plugin configuration.
+ */
+function publish(ctx, source, config) {
+  const logger = ctx.logger
+  const warn = message => logger?.warn?.(`${name}: ${message}`)
+
+  // A preset mounts one instance per command; that instance publishes only its
+  // command, never a second copy of the skills, presets or hooks.
+  if (config.command !== undefined) {
+    const record = {
+      name: config.command.name.replace(/:.*/u, ''),
+      description: '',
+      hint: '',
+      manualOnly: false,
+      tools: [],
+      body: config.command.body,
+      file: '',
+    }
+    const definition = commandDefinition(record, submitPrompt)
+    definition.name = config.command.name
+    const register = () => ctx.commands.register(definition)
+    if (typeof ctx.effect === 'function') ctx.effect(register)
+    else register()
+    return
+  }
+
+  const skillsDir = join(source, 'skills')
+  const skippedSkills = []
+  const records = discoverSkills(skillsDir, PROVIDER, skill => skippedSkills.push(skill))
+  for (const skill of skippedSkills) warn(`skipped skill directory "${skill}" (no usable frontmatter or SKILL.md)`)
+  // A plugin that ships no skills directory is a command-only plugin, not a
+  // broken one.
+  if (records.length === 0 && existsSync(skillsDir)) warn(`no skills found under ${skillsDir}`)
+
+  if (records.length > 0) {
+    const register = () => ctx.skills.registerProvider(() => ({
+      name: PROVIDER,
+      list: async () => toProviderItems(records, PROVIDER, RANK),
+      get: async candidate => getSkill(records, candidate, PROVIDER, RANK),
+    }))
+    if (typeof ctx.effect === 'function') ctx.effect(register)
+    else register()
+    logger?.info?.(`${name}: published ${records.length} skills from ${source}`)
+  }
+
+  const commands = discoverCommands(join(source, 'commands'), file => warn(`skipped command "${file}"`))
+  const registered = registerCommands(ctx, commands, submitPrompt, warn)
+  if (registered > 0) logger?.info?.(`${name}: registered ${registered} slash commands`)
+
+  publishAgents(ctx, source, commands, warn, logger)
+
+  const hooks = readHooks(source, warn)
+  if (hooks !== undefined) {
+    const mounted = mountLifecycle(ctx, { source, config, hooks, warn, logger })
+    if (mounted > 0) logger?.info?.(`${name}: mounted ${mounted} lifecycle hooks`)
+    const guards = mountGuards(ctx, { source, config, hooks, warn, logger })
+  }
+}
+
+/**
+ * Mount the upstream lifecycle hooks, keeping a failure inside this component.
+ * @param ctx - the plugin context.
+ * @param options - `{ source, config, hooks, warn, logger }`.
+ * @returns the number of hook specs mounted.
+ */
+function mountLifecycle(ctx, options) {
+  try {
+    return applyLifecycle(ctx, { ...options, owner: name })
+  } catch (error) {
+    options.warn(`lifecycle hooks could not be mounted: ${error instanceof Error ? error.message : String(error)}`)
+    return 0
+  }
+}
+
+/**
+ * Mount the upstream `PreToolUse` hooks, keeping a failure inside this component.
+ * @param ctx - the plugin context.
+ * @param options - `{ source, config, hooks, warn, logger }`.
+ * @returns `{ applied, skipped }` hook counts.
+ */
+function mountGuards(ctx, options) {
+  try {
+    return applyPreToolUseGuards(ctx, { ...options, owner: name })
+  } catch (error) {
+    options.warn(`PreToolUse hooks could not be mounted: ${error instanceof Error ? error.message : String(error)}`)
+    return { applied: 0, skipped: 0 }
+  }
+}
+
+/**
+ * Read the upstream `hooks` declaration.
+ * @param source - absolute upstream plugin directory.
+ * @param warn - logger sink.
+ * @returns the hooks object, or undefined when absent or unreadable.
+ */
+function readHooks(source, warn) {
+  const file = join(source, '.claude-plugin', 'plugin.json')
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    const hooks = parsed?.hooks
+    return hooks !== undefined && typeof hooks === 'object' && !Array.isArray(hooks) ? hooks : undefined
+  } catch (error) {
+    warn(`could not read ${file}: ${error instanceof Error ? error.message : String(error)}`)
+    return undefined
+  }
+}
+
+/**
+ * Publish the upstream agent as a DSH agent preset.
+ *
+ * DSH has no implicit agent selection, so the agent file becomes a preset the
+ * user picks for a session (`agentPresets.register`). Two shapes are possible:
+ *
+ * - `@deepseek-ai/dsh-agent-preset` as a host row: DSH mounts the preset once,
+ *   shares it between sessions, and opens it to an `isolate` sharing check. A
+ *   preset this bundle declares would have to carry every tool row, skill row
+ *   and command row the agent needs inside that isolated subtree.
+ * - a plain `ctx.agentPresets.register(...)` call: no isolated subtree, but the
+ *   agent's tool allow-list cannot be enforced row by row.
+ *
+ * The bundle takes the first when the version supports a standalone module and
+ * falls back to the second. The persona body is published as a system-prompt
+ * section in both cases only if neither service exists, so the agent's
+ * skills-first discipline is never silently lost.
+ * @param ctx - the plugin's Cordis context.
+ * @param source - absolute upstream plugin directory.
+ * @param commands - records handed to each preset as command rows.
+ */
+function publishAgents(ctx, source, commands, warn, logger) {
+  const agents = discoverAgents(join(source, 'agents'), file => warn(`skipped agent "${file}"`))
+  if (agents.length === 0) {
+    warn(`no agents found under ${join(source, 'agents')}`)
+    return
+  }
+  const rows = commandPresetRows(PROVIDER, commands, { module: name, sourceDir: source })
+  const warnings = []
+  for (const agent of agents) {
+    const definition = presetDefinition(agent, { pluginRows: rows, prefix: PROVIDER })
+    let registered = false
+    const registerPreset = () => {
+      try {
+        const pending = ctx.agentPresets.register(definition)
+        registered = true
+        // The registry's disposer is asynchronous; a Cordis effect may return
+        // it and cordis awaits the result when the row unloads.
+        return typeof pending?.catch === 'function' ? pending : undefined
+      } catch (error) {
+        if (error instanceof TypeError) throw error
+        warnings.push(`could not register agent preset "${definition.id}": ${error.message}`)
+        return undefined
+      }
+    }
+    if (typeof ctx.agentPresets?.register === 'function') {
+      try {
+        if (typeof ctx.effect === 'function') ctx.effect(registerPreset)
+        else registerPreset()
+        if (registered && typeof ctx.effect === 'function') {
+          logger?.info?.(`${name}: registered agent preset "${definition.id}"`)
+          continue
+        }
+        if (registered) continue
+      } catch (error) {
+        warnings.push(`could not register agent preset "${definition.id}": ${error.message}`)
+      }
+    }
+    // No preset registry: publish the persona so the agent's discipline still
+    // reaches the model, without the per-tool enforcement a preset adds.
+    if (typeof ctx.systemPrompt?.section === 'function') {
+      const section = personaSection(agent, PROVIDER)
+      const register = () => ctx.systemPrompt.section(section)
+      if (typeof ctx.effect === 'function') ctx.effect(register)
+      else register()
+      warn(`agentPresets unavailable; "${agent.name}" published as system-prompt section "${section.name}"`)
+    } else {
+      warn(`agentPresets and systemPrompt unavailable; "agents/${agent.name}.md" not published`)
+    }
+  }
+}
+
+/**
+ * Register this bundle's contributions on the host context.
+ * @param ctx - the plugin's Cordis context.
+ * @param rawConfig - plugin configuration.
+ */
+export function apply(ctx, rawConfig) {
+  const config = Config(rawConfig)
+
+  // A preset's command rows need no upstream tree: each carries its body.
+  if (config.command !== undefined) {
+    if (typeof ctx.commands?.register === 'function') {
+      publish(ctx, '', config)
+    } else {
+      ctx.logger?.warn?.(`${name}: ctx.commands is unavailable; command "${config.command.name}" not registered`)
+    }
+    return
+  }
+
+  const source = upstreamDir(config.sourceDir)
+
+  if (!existsSync(source)) {
+    ctx.logger?.warn?.(`${name}: upstream plugin not found at ${source}; nothing published`)
+    return
+  }
+
+  // `agentPresets` and `systemPrompt` arrive after the loader mounts later
+  // rows, so the preset is published from an injected child context rather
+  // than from this activation, which would otherwise see neither service.
+  // `skills` and `commands` are already available here; waiting for them
+  // too only delays nothing.
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['skills', 'commands', 'agentPresets', 'systemPrompt'], child => {
+      if (typeof child.effect === 'function') child.effect(() => publish(child, source, config))
+      else publish(child, source, config)
+      return
+    })
+    return
+  }
+
+  publish(ctx, source, config)
+}

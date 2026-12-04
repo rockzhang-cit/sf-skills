@@ -1,0 +1,234 @@
+/**
+ * Claude Code hook adapter: payload, decision parsing, and process execution.
+ *
+ * The upstream plugin ships Python (`scripts/sf_context.py`, `scripts/sf-deploy-gate`)
+ * and Node (`scripts/sf-mcp-proxy.bundled.js`) hook programs that speak the
+ * Claude Code hook protocol: a JSON payload on stdin, and one JSON decision on
+ * stdout when the hook wants to say something. This module speaks that protocol
+ * from the DSH side so those programs run unmodified.
+ *
+ * @module ../lib/hooks
+ */
+
+import { spawn } from 'node:child_process'
+
+/** Default budget for one hook; covers a cold Python start on Windows. */
+export const HOOK_TIMEOUT_MS = 20_000
+
+/** Bytes of hook output kept in memory; a hook that prints more is cut. */
+export const MAX_HOOK_OUTPUT = 65_536
+
+/**
+ * DSH tool name -> the Claude Code spelling the upstream hooks match on.
+ *
+ * Upstream matches `Bash`, `Edit|Write|MultiEdit`, `Skill`, `Task` and
+ * `mcp__.*`; DSH spells those `pwsh`/`bash`, `write`/`edit`, `skill`, `task`
+ * and the same `mcp__*` names.
+ */
+const TOOL_NAMES = Object.freeze({
+  bash: 'Bash',
+  pwsh: 'Bash',
+  powershell: 'Bash',
+  read: 'Read',
+  write: 'Write',
+  edit: 'Edit',
+  multiedit: 'Edit',
+  glob: 'Glob',
+  grep: 'Grep',
+  task: 'Task',
+  agent: 'Task',
+  skill: 'Skill',
+  webfetch: 'WebFetch',
+  websearch: 'WebSearch',
+  todowrite: 'TodoWrite',
+  todo_write: 'TodoWrite',
+})
+
+/**
+ * Translate a DSH tool name into the Claude Code spelling.
+ * @param tool - a DSH tool name such as `pwsh`.
+ * @returns the Claude spelling (`Bash`), or the input unchanged.
+ */
+export function claudeToolName(tool) {
+  if (typeof tool !== 'string' || tool === '') return ''
+  const key = tool.toLowerCase()
+  return TOOL_NAMES[key] ?? tool
+}
+
+/**
+ * Build the stdin payload for one Claude Code hook event.
+ *
+ * The field names are the upstream protocol's: a hook that reads
+ * `tool_input.command` or `hook_event_name` cannot tell DSH from Claude Code.
+ * @param fields - `{ event, cwd, sessionId, transcriptPath, prompt, ... }`.
+ * @returns the payload object, ready to serialize.
+ */
+export function buildPayload(fields = {}) {
+  const payload = {
+    hook_event_name: fields.event ?? '',
+    session_id: fields.sessionId ?? '',
+    cwd: fields.cwd ?? '',
+  }
+  if (fields.transcriptPath !== undefined) payload.transcript_path = fields.transcriptPath
+  if (fields.source !== undefined) payload.source = fields.source
+  if (fields.prompt !== undefined) payload.prompt = fields.prompt
+  if (fields.toolName !== undefined) payload.tool_name = fields.toolName
+  if (fields.toolInput !== undefined) payload.tool_input = fields.toolInput
+  if (fields.toolResult !== undefined) payload.tool_response = fields.toolResult
+  if (fields.error !== undefined) payload.error = fields.error
+  return { ...payload, ...(fields.extra ?? {}) }
+}
+
+/**
+ * Read a hook's decision from its stdout.
+ *
+ * Three shapes are honoured, in the upstream's precedence order:
+ * - `hookSpecificOutput.permissionDecision: 'deny'` with its reason;
+ * - top-level `decision: 'block'` with `reason`;
+ * - `systemMessage` / `continue: false`, which a lifecycle hook may use to
+ *   speak to the user.
+ * Unparsable stdout is not a decision: the hook said something the protocol
+ * does not define, and inventing a meaning for it would be worse than ignoring
+ * it.
+ * @param stdout - the hook's stdout.
+ * @returns `{ deny, reason, message, stop }`.
+ */
+export function parseDecision(stdout) {
+  const text = String(stdout ?? '').trim()
+  const decision = { deny: false, reason: '', message: '', stop: false }
+  if (text === '' || !text.startsWith('{')) return decision
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return decision
+  }
+  if (parsed === null || typeof parsed !== 'object') return decision
+  const specific = parsed.hookSpecificOutput
+  if (specific !== null && typeof specific === 'object' && specific.permissionDecision === 'deny') {
+    decision.deny = true
+    decision.reason = String(specific.permissionDecisionReason ?? parsed.reason ?? '').trim()
+  } else if (parsed.decision === 'block') {
+    decision.deny = true
+    decision.reason = String(parsed.reason ?? '').trim()
+  }
+  if (typeof parsed.systemMessage === 'string' && parsed.systemMessage.trim() !== '') {
+    decision.message = parsed.systemMessage.trim()
+  }
+  if (parsed.continue === false) decision.stop = true
+  return decision
+}
+
+/**
+ * The interpreter argv for the platform's Python 3.
+ *
+ * Windows resolves `python3` to the Microsoft Store stub or to nothing at all,
+ * so the launcher (`py -3`) is the reliable spelling there.
+ * @param platform - `process.platform`.
+ * @returns argv prefix, e.g. `['py', '-3']` or `['python3']`.
+ */
+export function pythonCommand(platform) {
+  return platform === 'win32' ? ['py', '-3'] : ['python3']
+}
+
+/**
+ * The argv for one upstream hook command.
+ *
+ * Upstream writes `"${CLAUDE_PLUGIN_ROOT}"/scripts/sf-context detect`: a POSIX
+ * shell expands the quotes, then execs the shim. The shim is `#!/bin/bash` and
+ * merely resolves its own directory and `exec python3 sf_context.py "$@"`, so on
+ * a host without Bash the port runs the Python module directly — same script,
+ * same arguments. Anything else (`.js`, `.exe`, `.cmd`) runs as written.
+ * @param argv - the expanded command line, split into tokens.
+ * @param platform - `process.platform`.
+ * @returns argv for `spawn`.
+ */
+export function hookArgv(argv, platform) {
+  const tokens = argv ?? []
+  const [script, ...rest] = tokens
+  if (script === undefined) return []
+  if (/[\\/]sf-context$/u.test(script)) {
+    const moduleFile = script.replace(/sf-context$/u, 'sf_context.py')
+    return [...pythonCommand(platform), moduleFile, ...rest]
+  }
+  return [script, ...rest]
+}
+
+/**
+ * Run one hook program and collect its output.
+ *
+ * stdin is the payload and is closed immediately, so a hook that never reads it
+ * (a telemetry counter) still exits. A hook that overruns its budget is killed:
+ * the session must not wait on a broken script.
+ * @param options - `{ argv, env, payload, timeoutMs, cwd, spawn, logger }`.
+ * @returns `{ exitCode, signal, timedOut, stdout, stderr }`; never rejects.
+ */
+export function runHook(options) {
+  const platform = options.platform ?? process.platform
+  const spawnProcess = options.spawn
+  if (spawnProcess === undefined) {
+    // The plugin's own host denies `stdio: 'pipe'` spawns under the Windows
+    // file sandbox, so the in-plugin path (`ctx.shell`) is preferred; this
+    // module stays usable without it for tests and POSIX hosts.
+    return Promise.resolve({ exitCode: null, signal: null, timedOut: false, stdout: '', stderr: 'no spawn available' })
+  }
+  const argv = hookArgv(options.argv ?? [], platform)
+  if (argv.length === 0) {
+    return Promise.resolve({ exitCode: null, signal: null, timedOut: false, stdout: '', stderr: 'empty hook command' })
+  }
+  const timeoutMs = options.timeoutMs ?? HOOK_TIMEOUT_MS
+  const stdinText = typeof options.payload === 'string' ? options.payload : JSON.stringify(options.payload ?? {})
+  return new Promise(resolveHook => {
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    let timedOut = false
+    let child
+    const timer = setTimeout(() => {
+      timedOut = true
+      try {
+        child?.kill?.()
+      } catch {
+        // Already gone; `close` reports it.
+      }
+    }, timeoutMs)
+    timer.unref?.()
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolveHook(result)
+    }
+    try {
+      child = spawnProcess(argv[0], argv.slice(1), {
+        cwd: options.cwd,
+        env: { ...process.env, ...(options.env ?? {}) },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+    } catch (error) {
+      clearTimeout(timer)
+      resolveHook({ exitCode: null, signal: null, timedOut: false, stdout: '', stderr: error instanceof Error ? error.message : String(error) })
+      return
+    }
+    child.stdout?.on?.('data', chunk => {
+      if (stdout.length >= MAX_HOOK_OUTPUT) return
+      stdout += String(chunk)
+    })
+    child.stderr?.on?.('data', chunk => {
+      if (stderr.length >= MAX_HOOK_OUTPUT) return
+      stderr += String(chunk)
+    })
+    child.on?.('error', error => {
+      finish({ exitCode: null, signal: null, timedOut, stdout, stderr: stderr === '' ? String(error?.message ?? error) : stderr })
+    })
+    child.on?.('close', (exitCode, signal) => {
+      finish({ exitCode: exitCode ?? null, signal: signal ?? null, timedOut, stdout, stderr })
+    })
+    try {
+      child.stdin?.on?.('error', () => {})
+      child.stdin?.end?.(stdinText)
+    } catch {
+      // The program exited before reading stdin; `close` already settled.
+    }
+  })
+}

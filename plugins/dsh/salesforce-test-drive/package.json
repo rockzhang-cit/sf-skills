@@ -1,0 +1,32 @@
+{
+  "name": "dsh-sf-salesforce-test-drive",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Take a Salesforce capability for a test drive — pick a curated end-to-end build from a menu (e.g. a Service help agent delivered as a website chat widget) and watch it run start to finish. A guided, rehearsable demo and learning engine that checks readiness, helps you connect or provision an org, then choreographs the salesforce-development skills to build the real thing.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md",
+    "locale",
+    "lib",
+    "lifecycle.js",
+    "guards.js",
+    "command.js",
+    "preset.js"
+  ],
+  "license": "Apache-2.0"
+}

@@ -1,0 +1,329 @@
+/**
+ * Agent definitions -> a DSH agent preset.
+ *
+ * Upstream ships `agents/*.md`: a Markdown file with frontmatter (`name`,
+ * `description`, `tools`) whose body is the agent's system prompt. Claude Code
+ * loads one when the task matches `description`; DSH has no implicit agent
+ * selection, so the same file becomes the *options* a preset is declared with.
+ *
+ * A preset is a Cordis composition. The agent's specialised prompt is a persona
+ * row, and the agent's tool allow-list is enforced by turning the tools it did
+ * not declare off (`write: false` on `tool-fs`, and so on). The bundle writes
+ * that composition into `cordis.patch.yml`'s `preset-<agent>` row, the same
+ * shape DSH ships for `standard` and `minimal`; see `presets.js`.
+ *
+ * @module ./agents
+ */
+
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+/** Frontmatter fields every agent file must carry. */
+const REQUIRED_FIELDS = ['name', 'description', 'tools']
+
+/**
+ * DSH tools a preset may expose, keyed by DSH tool name.
+ *
+ * `row` names the plugin row that owns the tool. `shell` is the dialect switch
+ * inside the persistent-shell group; every other key is a config field on the
+ * row's module.
+ */
+export const PRESET_TOOLS = Object.freeze({
+  Bash: { row: 'shell', config: { bash: true } },
+  PowerShell: { row: 'shell', config: { pwsh: true } },
+  Read: { row: 'tool-fs', config: { read: true } },
+  Write: { row: 'tool-fs', config: { write: true } },
+  Edit: { row: 'tool-fs', config: { edit: true } },
+  Glob: { row: 'tool-fs-search', config: {} },
+  Grep: { row: 'tool-fs-search', config: {} },
+  WebSearch: { row: 'tool-web', config: { search: true } },
+  WebFetch: { row: 'tool-web', config: { fetch: true } },
+})
+
+/**
+ * Tools every preset mounts on its own: the preset is an isolated subtree, so
+ * a tool the agent must always have needs a row inside it.
+ *
+ * `glob` and `grep` are one module that registers both tools, so they are
+ * always granted together and never count as a grant on their own.
+ */
+export const ALWAYS_ON = Object.freeze(['Read', 'Glob', 'Grep'])
+
+/** Claude Code tool names that differ from the DSH name. */
+const ALIASES = Object.freeze({
+  bash: 'Bash',
+  shell: 'Bash',
+  terminal: 'Bash',
+  read: 'Read',
+  write: 'Write',
+  edit: 'Edit',
+  multiedit: 'Edit',
+  notebookedit: 'Edit',
+  glob: 'Glob',
+  grep: 'Grep',
+  websearch: 'WebSearch',
+  webfetch: 'WebFetch',
+})
+
+/**
+ * Split a Markdown file into frontmatter fields and body.
+ * @param text - file contents.
+ * @returns `{ fields, body }`; `fields` is empty when the file has no frontmatter.
+ */
+export function splitAgentFile(text) {
+  const normalized = text.replace(/^\uFEFF/u, '').replace(/\r\n/gu, '\n')
+  const match = /^---\n([\s\S]*?)\n---\n?/u.exec(normalized)
+  if (match === null) return { fields: {}, body: normalized.trim() }
+  const fields = {}
+  for (const line of match[1].split('\n')) {
+    const pair = /^([A-Za-z][\w-]*):\s*(.*)$/u.exec(line)
+    if (pair !== null) fields[pair[1]] = pair[2].trim()
+  }
+  return { fields, body: normalized.slice(match[0].length).trim() }
+}
+
+/**
+ * Normalize a frontmatter `tools` field into DSH tool names.
+ *
+ * Upstream writes a comma list ("Read, Write, Bash") and a subagent may also
+ * earn `*`, which means "every tool". Claude Code names are mapped onto the
+ * DSH vocabulary; names with no DSH tool (`Task`, `TodoWrite`, `Skill`) are
+ * kept so the caller can count them as unmapped rather than silently grant
+ * them.
+ * @param value - the raw frontmatter value.
+ * @returns DSH tool names, `*` first when the agent declares it.
+ */
+export function agentTools(value) {
+  const text = String(value ?? '').replace(/^\[|\]$/gu, '')
+  const names = text.split(/[\s,]+/u).map(name => name.trim()).filter(name => name !== '')
+  const mapped = names.map(name => {
+    if (name === '*' || name === 'all') return '*'
+    return ALIASES[name.toLowerCase()] ?? name
+  })
+  return [...new Set(mapped)]
+}
+
+/**
+ * Read one agent file.
+ * @param file - absolute path to `*.md`.
+ * @returns the agent record, or undefined when a required field is missing.
+ */
+export function readAgent(file) {
+  const { fields, body } = splitAgentFile(readFileSync(file, 'utf8'))
+  if (body === '' || REQUIRED_FIELDS.some(key => fields[key] === undefined || fields[key] === '')) {
+    return undefined
+  }
+  return {
+    name: fields.name,
+    description: fields.description,
+    tools: agentTools(fields.tools),
+    body,
+    file,
+  }
+}
+
+/**
+ * Discover the agents in an upstream `agents/` directory.
+ * @param agentsDir - upstream `agents/` directory.
+ * @param onSkip - called with the file name of each skipped markdown file.
+ * @returns agent records in directory order.
+ */
+export function discoverAgents(agentsDir, onSkip = () => {}) {
+  let entries
+  try {
+    entries = readdirSync(agentsDir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const records = []
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.md')) continue
+    const record = readAgent(join(agentsDir, entry.name))
+    if (record === undefined) {
+      onSkip(entry.name)
+      continue
+    }
+    records.push(record)
+  }
+  return records
+}
+
+/**
+ * Row flags for an agent's allow-list.
+ *
+ * Every row this module knows is present so a missing grant is an explicit
+ * `false`, never an inherited default. `Bash` grants both shell dialects: the
+ * preset row is portable, and on Windows the shell tool is `pwsh`, so an agent
+ * whose only CLI work is `sf ...` must not lose it to a dialect choice.
+ * @param tools - DSH tool names the agent declared.
+ * @returns `{ rows: [{ row, config }], unmapped: string[] }`.
+ */
+export function toolRowConfigs(tools) {
+  const allowed = new Set([...ALWAYS_ON, ...tools])
+  const shell = tools.includes('*') || allowed.has('Bash')
+  const rows = new Map()
+  for (const [tool, spec] of Object.entries(PRESET_TOOLS)) {
+    const row = rows.get(spec.row) ?? { row: spec.row, config: {} }
+    const granted = spec.row === 'shell' ? shell : tools.includes('*') || allowed.has(tool)
+    for (const [key, value] of Object.entries(spec.config)) row.config[key] = granted ? value : false
+    rows.set(spec.row, row)
+  }
+  const unmapped = tools.filter(tool => tool !== '*' && !(tool in PRESET_TOOLS)).sort()
+  return { rows: [...rows.values()], unmapped }
+}
+
+/**
+ * The preset composition for one agent.
+ *
+ * Mirrors the shipped `standard` preset: the agent prompt as persona, planning,
+ * compaction and the persistent shell inside `isolate` groups (the registry
+ * rejects a preset that leaks one of those services into the host realm), then
+ * the file/web tool rows and the skill provider row.
+ * @param agent - a record from `discoverAgents`.
+ * @param options - `{ rows }`: extra rows, e.g. the plugin's own providers.
+ * @returns `{ plugins, unmapped }`, with `plugins` ready for the preset config.
+ */
+export function presetPlugins(agent, options = {}) {
+  const { rows, unmapped } = toolRowConfigs(agent.tools)
+  const byRow = Object.fromEntries(rows.map(row => [row.row, row.config]))
+  const plugins = [
+    { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: agent.body } },
+    {
+      id: 'planning',
+      name: 'cordis:group',
+      group: true,
+      isolate: { planMode: true },
+      config: [{ id: 'plan-mode', name: '@deepseek-ai/dsh-plan-mode' }],
+    },
+    {
+      id: 'compaction',
+      name: 'cordis:group',
+      group: true,
+      isolate: { compaction: true },
+      config: [
+        { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' },
+        { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
+      ],
+    },
+    {
+      id: 'shell',
+      name: 'cordis:group',
+      group: true,
+      isolate: { terminals: true },
+      config: [
+        { id: 'pty', name: '@deepseek-ai/dsh-terminal' },
+        {
+          id: 'terminal',
+          name: '@deepseek-ai/dsh-terminal-bash',
+          config: { shellDialect: 'pwsh', timeoutMs: 300_000 },
+        },
+        {
+          id: 'tool-pwsh-persistent',
+          name: '@deepseek-ai/dsh-tool-pwsh-persistent',
+          config: { timeoutMs: 300_000 },
+          disabled: !byRow.shell?.bash,
+        },
+      ],
+    },
+    {
+      id: 'tool-fs',
+      name: '@deepseek-ai/dsh-tool-fs',
+      config: { read: byRow['tool-fs'].read, write: byRow['tool-fs'].write, edit: byRow['tool-fs'].edit },
+    },
+    {
+      id: 'tool-fs-search',
+      name: '@deepseek-ai/dsh-tool-fs-search',
+      config: { sampleOverCapGlobResults: false },
+    },
+    {
+      id: 'tool-web',
+      name: '@deepseek-ai/dsh-tool-web',
+      config: { search: byRow['tool-web'].search, fetch: byRow['tool-web'].fetch },
+      disabled: !byRow['tool-web'].search && !byRow['tool-web'].fetch,
+    },
+    { id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem', config: { customSkillDirs: [] } },
+    ...(options.rows ?? []),
+  ]
+  return { plugins, unmapped }
+}
+
+/**
+ * Rewrite the upstream opening sentence for the DSH host.
+ *
+ * The upstream bodies are written for Claude Code ("operating inside Claude
+ * Code with the `salesforce-development` plugin active"). The preset's persona
+ * is the whole system prompt of that agent, so the stale host reference would
+ * be the only thing telling the model where it is.
+ * @param body - the agent's Markdown body.
+ * @returns the body with Claude Code references replaced by DSH equivalents.
+ */
+export function dshBody(body) {
+  return body
+    .replace(/inside Claude Code with the `([^`]+)` plugin active/gu,
+      'inside DeepSeek Harness (DSH) with the `$1` plugin active')
+    .replace(/\bClaude Code\b/gu, 'DeepSeek Harness (DSH)')
+}
+
+/**
+ * A preset definition for one agent.
+ *
+ * The id is prefixed with the bundle name so two converted plugins never claim
+ * the same preset id, and the description is carried through because the GUI
+ * lists presets by it.
+ * @param agent - a record from `discoverAgents`.
+ * @param options - `{ pluginRows, prefix }`: extra rows and the id prefix.
+ * @returns a `PresetDefinition` ready for `ctx.agentPresets.register`.
+ */
+export function presetDefinition(agent, options = {}) {
+  const { plugins } = presetPlugins({ ...agent, body: dshBody(agent.body) }, { rows: options.pluginRows })
+  return {
+    id: `${options.prefix ?? 'agent'}-${agent.name}`,
+    name: agent.name,
+    description: agent.description,
+    order: 900,
+    plugins,
+  }
+}
+
+/**
+ * The agent body as a system-prompt section.
+ *
+ * Used only when no preset registry exists: the persona then reaches every
+ * session, which is louder than a preset but still the agent's real prompt.
+ * @param agent - a record from `discoverAgents`.
+ * @param provider - section-name prefix, so two bundles never collide.
+ * @returns a `PromptSection` for `ctx.systemPrompt.section`.
+ */
+export function personaSection(agent, provider = 'agent') {
+  return {
+    name: `${provider}:persona:${agent.name}`,
+    order: -900,
+    text: dshBody(agent.body),
+  }
+}
+
+/**
+ * Preset rows that re-expose this bundle's slash commands inside the preset.
+ *
+ * A preset is an isolated subtree, so a command row mounted on the host is not
+ * visible to it. Each row is an instance of the same bundle module — `name`
+ * is the preset-resolvable bundle name, not a `file:` URL, because preset rows
+ * mount inside the registry's realm and a URL there resolves only on the host
+ * that produced it. The instance carries the upstream directory, so it
+ * publishes the same commands from the same source.
+ * @param provider - provider/prefix used for the rows.
+ * @param commands - records from `discoverCommands`.
+ * @param options - `{ module, sourceDir }`: the bundle module name and the
+ * upstream directory to hand each instance.
+ * @returns preset rows, empty when the agent has no commands to re-expose.
+ */
+export function commandPresetRows(provider, commands, options = {}) {
+  if (commands.length === 0) return []
+  return commands.map(record => ({
+    id: `command-${record.name}`,
+    name: options.module,
+    // A preset row's `name` is the bundle module; the module's Config turns
+    // this instance into a command-only publisher of one upstream body.
+    config: { commandBody: record.body, commandName: `${provider}-command-${record.name}` },
+  }))
+}

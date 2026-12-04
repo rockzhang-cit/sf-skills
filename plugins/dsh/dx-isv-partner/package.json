@@ -1,0 +1,32 @@
+{
+  "name": "dsh-sf-dx-isv-partner",
+  "version": "0.1.1",
+  "private": true,
+  "description": "Support focused Salesforce ISV and partner operations: submit AppAnalyticsQueryRequest records for PackageUsageSummary or SubscriberSnapshot data, configure AppAnalyticsSettings, and set TransactableMarketplaceReceivePartnerOffers for partner-offer reception. Use for managed-package telemetry requests or partner-offer preference changes.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md",
+    "locale",
+    "lib",
+    "lifecycle.js",
+    "guards.js",
+    "command.js",
+    "preset.js"
+  ],
+  "license": "Apache-2.0"
+}

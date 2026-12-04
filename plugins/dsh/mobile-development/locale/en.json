@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Salesforce Mobile Development",
+    "description": "Build and extend native Salesforce mobile apps on iOS and Android. Bundles skills for scaffolding new Mobile SDK apps, adding Mobile SDK to existing apps, Salesforce authentication, offline storage (SmartStore) and sync (MobileSync), biometric login, native device capabilities, and embedding Agentforce."
+  }
+}

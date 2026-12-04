@@ -1,0 +1,99 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  commandDefinition, dshToolName, discoverCommands, readCommand, registerCommands, renderPrompt,
+} from '../commands.js'
+
+const FENCE = '---'
+
+function command(root, name, frontmatter, body = 'Body text one.\n\nBody text two.') {
+  mkdirSync(root, { recursive: true })
+  writeFileSync(join(root, `${name}.md`), `${FENCE}\n${frontmatter}\n${FENCE}\n\n${body}\n`)
+}
+
+test('readCommand reads description, argument hint and mapped tools', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
+  command(root, 'login', [
+    'description: Authenticate to a new Salesforce org.',
+    'allowed-tools:',
+    '  - Bash',
+    'argument-hint: "[--alias <name>]"',
+  ].join('\n'))
+  const record = readCommand(join(root, 'login.md'))
+  assert.equal(record.name, 'login')
+  assert.equal(record.description, 'Authenticate to a new Salesforce org.')
+  assert.equal(record.hint, '[--alias <name>]')
+  assert.deepEqual(record.tools, ['Bash'])
+  assert.equal(record.manualOnly, false)
+  assert.match(record.body, /Body text one\./)
+  assert.doesNotMatch(record.body, /description:/)
+})
+
+test('readCommand reads flow-style tool lists and the manual-only flag', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
+  command(root, 'setup', 'description: Scan tools.\nallowed-tools: [Bash, Read]\ndisable-model-invocation: true')
+  const record = readCommand(join(root, 'setup.md'))
+  assert.deepEqual(record.tools, ['Bash', 'Read'])
+  assert.equal(record.manualOnly, true)
+})
+
+test('readCommand rejects a file without a description', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
+  command(root, 'bare', 'allowed-tools: [Bash]')
+  assert.equal(readCommand(join(root, 'bare.md')), undefined)
+})
+
+test('dshToolName maps Claude Code tool spellings', () => {
+  assert.equal(dshToolName('Bash(sf:*)'), 'Bash')
+  assert.equal(dshToolName('TodoWrite'), 'TodoWrite')
+  assert.equal(dshToolName('Read'), 'Read')
+  assert.equal(dshToolName('mcp__sf__run'), 'mcp__sf__run')
+})
+
+test('discoverCommands flattens grouped command directories', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
+  command(root, 'status', 'description: Show status.')
+  command(join(root, 'org'), 'list', 'description: List orgs.')
+  const names = discoverCommands(root).map(record => record.name)
+  assert.deepEqual(names, ['org-list', 'status'])
+})
+
+test('renderPrompt substitutes the invocation input for $ARGUMENTS', () => {
+  assert.equal(renderPrompt('Run with $ARGUMENTS now.', '  --all  '), 'Run with --all now.')
+})
+
+test('commandDefinition submits the rendered body and reports success', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
+  command(root, 'login', 'description: Auth.\nargument-hint: "[--alias]"', 'Log in with $ARGUMENTS.')
+  const sent = []
+  const definition = commandDefinition(readCommand(join(root, 'login.md')), (agent, text) => sent.push([agent, text]))
+  const result = definition.handler({ agent: 'agent-1', rawInput: ' --alias dev', attachments: [], signal: new AbortController().signal })
+  assert.deepEqual(result, { kind: 'success' })
+  assert.deepEqual(sent, [['agent-1', 'Log in with --alias dev.']])
+  assert.deepEqual(definition.input, { hint: '[--alias]' })
+})
+
+test('registerCommands degrades loudly without a command registry', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
+  command(root, 'login', 'description: Auth.')
+  const warnings = []
+  const count = registerCommands({}, discoverCommands(root), () => {}, message => warnings.push(message))
+  assert.equal(count, 0)
+  assert.match(warnings[0], /ctx\.commands is unavailable/u)
+})
+
+test('registerCommands registers each command through ctx.effect', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
+  command(root, 'a', 'description: A.')
+  command(root, 'b', 'description: B.')
+  const names = []
+  const ctx = {
+    effect: fn => fn(),
+    commands: { register: definition => { names.push(definition.name); return () => {} } },
+  }
+  assert.equal(registerCommands(ctx, discoverCommands(root), () => {}), 2)
+  assert.deepEqual(names, ['a', 'b'])
+})
