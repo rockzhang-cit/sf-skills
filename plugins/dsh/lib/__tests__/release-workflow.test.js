@@ -61,3 +61,13 @@ test('a manual run can stage, so the release path is reachable without a tag', (
   )
   assert.match(line, /inputs\.dry-run/u, 'the manual input must control DRY_RUN')
 })
+
+
+test('staging steps accept the absolute bundle paths bundleDirs() returns', () => {
+  const wf = workflow()
+  assert.ok(
+    !/require\('\.\/\$dir\/package\.json'\)/u.test(wf),
+    'bundleDirs() returns absolute paths, so prefixing ./ makes require fail in CI'
+  )
+  assert.match(wf, /require\(process\.argv\[1\] \+ '\/package\.json'\)|require\(process\.argv\[1\]/u)
+})

@@ -70,7 +70,7 @@ jobs:
           failed_list=""
           failed=0
           for dir in $(node -e "import('./plugins/dsh/tools/dsh-convert/verify-publish.mjs').then(m => console.log(m.bundleDirs().join('\n')))"); do
-            name="$(node -p "require('./$dir/package.json').name")"
+            name="$(node -p "require(process.argv[1] + '/package.json').name" "$dir")"
             echo "::group::staging $name"
             # Each bundle stands alone: one refusal (a bundle whose trusted
             # publisher is not configured, or a registry rate limit) must not
@@ -98,7 +98,7 @@ jobs:
               echo "${failed_list}"
               echo ""
               echo "A bundle needs its trusted publisher before OIDC can stage it:"
-              echo "\`npm trust github <package> --file release-dsh.yml --repo \${{ github.repository }} --allow-stage-publish\`"
+              echo 'Trusted publishers are bound with `npm trust github <package> --file release-dsh.yml --repo ${{ github.repository }} --allow-stage-publish`.'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$failed" -gt 0 ]; then
