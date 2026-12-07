@@ -32,7 +32,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
-          registry-url: https://registry.npmjs.org
 
       # Staged publishing arrived in npm 11.15.0.
       - run: npm install -g npm@^11.15.0

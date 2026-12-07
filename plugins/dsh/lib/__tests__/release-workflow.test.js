@@ -71,3 +71,15 @@ test('staging steps accept the absolute bundle paths bundleDirs() returns', () =
   )
   assert.match(wf, /require\(process\.argv\[1\] \+ '\/package\.json'\)|require\(process\.argv\[1\]/u)
 })
+
+
+test('OIDC is not shadowed by a placeholder NODE_AUTH_TOKEN', () => {
+  const wf = workflow()
+  // A registry-url makes setup-node write an .npmrc with NODE_AUTH_TOKEN,
+  // and npm then prefers that token over the OIDC exchange, so every
+  // stage publish fails with E401 instead of using the trusted publisher.
+  assert.ok(
+    !/registry-url:/u.test(wf),
+    'setup-node registry-url injects NODE_AUTH_TOKEN, which defeats trusted publishing'
+  )
+})
