@@ -122,7 +122,7 @@
               transport: stdio
               command: node
               args:
-                - C:\Users\rockzhang\dsh-workspaces\sf-skills\plugins\builder\salesforce-development/scripts/sf-mcp-proxy.bundled.js
+                - "${CLAUDE_PLUGIN_ROOT}/scripts/sf-mcp-proxy.bundled.js"
                 - metadata-experts
               env: {}
           - id: salesforce-development-mcp-metadata-grounding
@@ -131,7 +131,7 @@
               transport: stdio
               command: node
               args:
-                - C:\Users\rockzhang\dsh-workspaces\sf-skills\plugins\builder\salesforce-development/scripts/sf-mcp-proxy.bundled.js
+                - "${CLAUDE_PLUGIN_ROOT}/scripts/sf-mcp-proxy.bundled.js"
                 - metadata-grounding
               env: {}
           - id: salesforce-development-mcp-lsp
@@ -140,7 +140,7 @@
               transport: stdio
               command: node
               args:
-                - C:\Users\rockzhang\dsh-workspaces\sf-skills\plugins\builder\salesforce-development/bin/sf-lsp-host.bundled.js
+                - "${CLAUDE_PLUGIN_ROOT}/bin/sf-lsp-host.bundled.js"
               env: {}
           - id: skill-provider
             name: dsh-sf-salesforce-development
