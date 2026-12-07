@@ -38,6 +38,8 @@ npm stage publish --access public
 发布流程固化为“打 tag → CI 校验 → CI stage → 人工审批”：
 
 1. 把 22 个 `package.json` 的 `version` 改成同一个版本（`verify-publish.mjs` 会强制一致）。
+   上游每个 Claude 插件各有版本号，转换时**不继承**，一律取 `generate.mjs` 的 `BUNDLE_VERSION`：
+   22 个 bundle 是一族包，版本错配正是 DSH 加载时要防的问题，而一次 tag 会同时发布全部 22 个。
 2. 提交并打 tag：
 
    ```powershell

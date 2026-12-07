@@ -42,6 +42,17 @@ export const PILOT = 'salesforce-development'
 export const COMMAND_NAME = /^[a-z][a-z0-9_-]*$/u
 
 /**
+ * The version every bundle publishes under, replaced by the release tag.
+ *
+ * Upstream carries a different version per Claude plugin, but the bundles
+ * ship as one family from one tag: a DSH bundle that pulled in a sibling of
+ * another vintage would fail on exactly this kind of skew, and the release
+ * workflow publishes all 22 from a single `dsh-vX.Y.Z`. The tag is the single
+ * source of truth, so this value only matters before the first release.
+ */
+export const BUNDLE_VERSION = '0.1.0'
+
+/**
  * Registry names for a bundle's commands.
  *
  * A converted bundle registers the upstream command names on the host
@@ -148,7 +159,7 @@ export function pluginIdentity(manifest) {
 export function bundleManifest(manifest, identity, files) {
   return {
     name: identity.pkg,
-    version: manifest.version ?? '0.1.0',
+    version: BUNDLE_VERSION,
     private: false,
     description: manifest.description ?? identity.slug,
     type: 'module',

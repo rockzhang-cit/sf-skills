@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { bundleManifest } from '../../tools/dsh-convert/generate.mjs'
 
@@ -62,4 +62,12 @@ test('every bundle on disk is publishable, pilot included', () => {
     assert.equal(manifest.private, false, `${slug} is still private`)
     assert.ok(!manifest.files.some(entry => entry.includes('..')), `${slug} ships a path outside its directory`)
   }
+})
+
+test('all bundles share one version, because one tag releases them together', () => {
+  const dirs = readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, 'package.json')))
+  const versions = new Set(dirs.map(entry => JSON.parse(readFileSync(join(root, entry.name, 'package.json'), 'utf8')).version))
+  assert.equal(versions.size, 1, `bundles disagree on the version: ${[...versions].join(', ')}`)
+  assert.match([...versions][0], /^\d+\.\d+\.\d+/u)
 })
