@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { Config, DEFAULT_CONFIG, apply, submitPrompt, upstreamDir } from '../index.js'
 
 const source = upstreamDir()
@@ -78,6 +78,13 @@ function host(options = {}) {
 
 test('the upstream plugin tree is present beside the bundle', () => {
   assert.ok(existsSync(join(source, 'commands')), `missing ${join(source, 'commands')}`)
+})
+
+test('upstreamDir defaults to the packaged plugin snapshot', () => {
+  const bundle = join(import.meta.dirname, '..')
+  assert.equal(upstreamDir(), join(bundle, 'plugin'))
+  assert.ok(existsSync(join(upstreamDir(), 'skills')), 'plugin/skills missing from bundle')
+  assert.equal(upstreamDir('relative/dir'), resolve('relative/dir'))
 })
 
 test('Config mirrors the upstream userConfig enums', () => {

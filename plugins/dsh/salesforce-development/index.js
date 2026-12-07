@@ -51,12 +51,23 @@ export const UPSTREAM = 'plugins/builder/salesforce-development'
 /**
  * Locate the repository root from this file's location.
  *
- * The bundle lives at `<repo>/plugins/dsh/salesforce-development/index.js`,
- * so four levels up is the root that holds `plugins/builder`.
+ * Only valid inside a checkout: a package installed from npm has no
+ * `plugins/builder` three levels up. Runtime code must use `pluginRoot()`.
  * @returns the absolute repository root.
  */
 export function repoRoot() {
   return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+}
+
+/**
+ * Locate the upstream resources this bundle ships.
+ *
+ * The generator copies them into `<bundle>/plugin`, so the answer is the
+ * same in a checkout and in an installed package.
+ * @returns the absolute bundled upstream directory.
+ */
+export function pluginRoot() {
+  return join(dirname(fileURLToPath(import.meta.url)), 'plugin')
 }
 
 /**
@@ -67,7 +78,7 @@ export function repoRoot() {
 export function upstreamDir(configured) {
   return typeof configured === 'string' && configured !== ''
     ? resolve(configured)
-    : join(repoRoot(), UPSTREAM)
+    : pluginRoot()
 }
 
 /** Default configuration; mirrors `userConfig` in the upstream plugin.json. */
