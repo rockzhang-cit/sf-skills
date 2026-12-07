@@ -47,3 +47,17 @@ test('staging one bundle never aborts the remaining bundles', () => {
   assert.match(stageStep, /failed=\$\(\(failed \+ 1\)\)|failed=1|FAILED/u, 'the step must count failures')
   assert.match(stageStep, /exit 1/u, 'the step must still fail the job at the end when any bundle failed')
 })
+
+
+test('a manual run can stage, so the release path is reachable without a tag', () => {
+  const wf = workflow()
+  const line = wf.split('\n').find(l => /DRY_RUN:/u.test(l))
+  assert.ok(line, 'the workflow must define DRY_RUN')
+  // `event_name != 'push'` is true for every manual run, so OR-ing it onto the
+  // manual input makes dry-run unavoidable: a dispatch could never publish.
+  assert.ok(
+    !/event_name\s*!=\s*'push'\s*\|\|/u.test(line),
+    'a manual dispatch must honour its own dry-run input instead of being forced'
+  )
+  assert.match(line, /inputs\.dry-run/u, 'the manual input must control DRY_RUN')
+})

@@ -40,7 +40,7 @@ jobs:
       - name: Resolve the release version
         id: release
         env:
-          DRY_RUN: ${{ github.event_name != 'push' || inputs.dry-run }}
+          DRY_RUN: ${{ github.event_name == 'push' && 'false' || inputs.dry-run }}
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = push ]; then
