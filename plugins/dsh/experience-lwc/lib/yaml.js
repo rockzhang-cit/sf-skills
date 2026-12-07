@@ -208,8 +208,15 @@ function splitKey(text) {
  * @returns the parsed array.
  */
 function flowSequence(text) {
-  const close = text.lastIndexOf(']')
-  const inner = text.slice(1, close < 0 ? undefined : close).trim()
+  let close = text.indexOf(']')
+  if (close < 0) close = text.length
+  // Anything after the closing bracket means the line was two nodes spliced
+  // together, which is never valid YAML; reading it quietly hides the error.
+  const tail = text.slice(close + 1).trim()
+  if (tail !== '' && tail !== '#' && !tail.startsWith('# ')) {
+    throw new Error(`yaml: unexpected text after a flow sequence: ${tail}`)
+  }
+  const inner = text.slice(1, close).trim()
   if (inner === '') return []
   const items = []
   let current = ''
@@ -263,6 +270,9 @@ function value(rest, lines, index, parentIndent) {
   if (rest.startsWith('{}')) return { value: {}, next: index + 1 }
   if (rest.startsWith('!!js ')) return { value: { __jsExpr: rest.slice(5).trim() }, next: index + 1 }
   if (rest.startsWith('[')) return { value: flowSequence(rest), next: index + 1 }
+  if (rest.startsWith("'") && rest.endsWith("'") && rest.length > 1) {
+    return { value: rest.slice(1, -1).replaceAll("''", "'"), next: index + 1 }
+  }
   if (rest.startsWith('"')) return { value: JSON.parse(rest), next: index + 1 }
   if (rest === 'null') return { value: null, next: index + 1 }
   if (rest === 'true' || rest === 'false') return { value: rest === 'true', next: index + 1 }

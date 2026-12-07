@@ -5,7 +5,8 @@ name: Release DSH plugins
 # why this job needs an OIDC token and no long-lived npm secret.
 'on':
   push:
-    tags: ['dsh-v*']  workflow_dispatch:
+    tags: ['dsh-v*']
+  workflow_dispatch:
     inputs:
       dry-run:
         description: 'Only verify the packages, do not stage them'
