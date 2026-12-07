@@ -65,20 +65,43 @@ jobs:
       - name: Stage the bundles
         if: steps.release.outputs.dry_run != 'true'
         run: |
-          set -euo pipefail
+          set -uo pipefail
           staged=""
+          failed_list=""
+          failed=0
           for dir in $(node -e "import('./plugins/dsh/tools/dsh-convert/verify-publish.mjs').then(m => console.log(m.bundleDirs().join('\n')))"); do
             name="$(node -p "require('./$dir/package.json').name")"
             echo "::group::staging $name"
-            out="$(cd "$dir" && npm stage publish --access public)"
-            echo "$out"
+            # Each bundle stands alone: one refusal (a bundle whose trusted
+            # publisher is not configured, or a registry rate limit) must not
+            # discard the bundles that follow it.
+            if out="$(cd "$dir" && npm stage publish --access public 2>&1)"; then
+              echo "$out"
+              id="$(printf '%s' "$out" | grep -Eio 'stage[- ]id[: ]+[A-Za-z0-9-]+' | head -1 | sed -E 's/.*[: ]//' || true)"
+              staged="${staged}- \`$name\` stage id: ${id:-see log}"$'\n'
+            else
+              echo "$out"
+              failed=$((failed + 1))
+              reason="$(printf '%s' "$out" | grep -Eo 'E[0-9]{3}' | head -1 || true)"
+              failed_list="${failed_list}- \`$name\` failed${reason:+ ($reason)}"$'\n'
+            fi
             echo "::endgroup::"
-            id="$(printf '%s' "$out" | grep -Eio 'stage[- ]id[: ]+[A-Za-z0-9-]+' | head -1 | sed -E 's/.*[: ]//' || true)"
-            staged="${staged}- \`$name\` stage id: ${id:-see log}"$'\n'
           done
           {
             echo "### Staged releases for \`dsh-v${{ steps.release.outputs.version }}\`"
             echo ""
-            echo "${staged}"
-            echo "Approve with \`npm stage approve <id>\` from an account with 2FA."
+            echo "${staged:-nothing was staged}"
+            if [ -n "$failed_list" ]; then
+              echo ""
+              echo "### Bundles that were not staged"
+              echo ""
+              echo "${failed_list}"
+              echo ""
+              echo "A bundle needs its trusted publisher before OIDC can stage it:"
+              echo "\`npm trust github <package> --file release-dsh.yml --repo \${{ github.repository }} --allow-stage-publish\`"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$failed" -gt 0 ]; then
+            echo "::error::$failed bundle(s) were not staged; see the job summary."
+            exit 1
+          fi

@@ -35,3 +35,15 @@ test('release workflow verifies the packages before staging them', () => {
   assert.match(wf, /node-version-file: \.nvmrc/u)
   assert.match(wf, /RELEASE_TAG: dsh-v\$\{\{ steps\.release\.outputs\.version \}\}/u)
 })
+
+
+test('staging one bundle never aborts the remaining bundles', () => {
+  const wf = workflow()
+  const stageStep = wf.slice(wf.indexOf('name: Stage the bundles'))
+  assert.ok(
+    /if npm stage publish/u.test(stageStep) || /(?:'npm stage publish|\|\| )/u.test(stageStep),
+    'a failing bundle must be caught, because a partially trusted set would otherwise lose every later bundle'
+  )
+  assert.match(stageStep, /failed=\$\(\(failed \+ 1\)\)|failed=1|FAILED/u, 'the step must count failures')
+  assert.match(stageStep, /exit 1/u, 'the step must still fail the job at the end when any bundle failed')
+})
