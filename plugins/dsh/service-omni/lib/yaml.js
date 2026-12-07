@@ -193,6 +193,51 @@ function splitKey(text) {
 }
 
 /**
+ * Read a flow sequence such as `['dsh-v*', main]`.
+ *
+ * JSON.parse is not enough: YAML flow sequences leave plain scalars unquoted
+ * and use single quotes, and a workflow trigger written both ways must read.
+ * @param text - the value, starting at `[`.
+ * @returns the parsed array.
+ */
+function flowSequence(text) {
+  const close = text.lastIndexOf(']')
+  const inner = text.slice(1, close < 0 ? undefined : close).trim()
+  if (inner === '') return []
+  const items = []
+  let current = ''
+  let quote = ''
+  for (const character of inner) {
+    if (quote !== '') {
+      current += character
+      if (character === quote) quote = ''
+      continue
+    }
+    if (character === '"' || character === "'") {
+      quote = character
+      current += character
+      continue
+    }
+    if (character === ',') {
+      items.push(current)
+      current = ''
+      continue
+    }
+    current += character
+  }
+  items.push(current)
+  return items.map(item => {
+    const token = item.trim()
+    if (token.startsWith("'") && token.endsWith("'")) return token.slice(1, -1).replaceAll("''", "'")
+    if (token.startsWith('"') && token.endsWith('"')) return JSON.parse(token)
+    if (token === 'null' || token === '~') return null
+    if (token === 'true' || token === 'false') return token === 'true'
+    if (/^-?\d+(?:\.\d+)?$/u.test(token)) return Number(token)
+    return token
+  })
+}
+
+/**
  * Fold a block literal or inline scalar into a JavaScript value.
  * @param rest - text after `key:` or `- `.
  * @param lines - every line of the document.
@@ -210,7 +255,7 @@ function value(rest, lines, index, parentIndent) {
   if (rest.startsWith('[]')) return { value: [], next: index + 1 }
   if (rest.startsWith('{}')) return { value: {}, next: index + 1 }
   if (rest.startsWith('!!js ')) return { value: { __jsExpr: rest.slice(5).trim() }, next: index + 1 }
-  if (rest.startsWith('[')) return { value: JSON.parse(rest), next: index + 1 }
+  if (rest.startsWith('[')) return { value: flowSequence(rest), next: index + 1 }
   if (rest.startsWith('"')) return { value: JSON.parse(rest), next: index + 1 }
   if (rest === 'null') return { value: null, next: index + 1 }
   if (rest === 'true' || rest === 'false') return { value: rest === 'true', next: index + 1 }

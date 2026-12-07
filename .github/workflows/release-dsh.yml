@@ -1,0 +1,83 @@
+name: Release DSH plugins
+
+# Staged publishing puts each tarball in a review queue; a maintainer approves
+# it with `npm stage approve <id>` before anything becomes installable. That is
+# why this job needs an OIDC token and no long-lived npm secret.
+on:
+  push:
+    tags: ['dsh-v*']  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: 'Only verify the packages, do not stage them'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release-dsh-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+
+      # Staged publishing arrived in npm 11.15.0.
+      - run: npm install -g npm@^11.15.0
+
+      - name: Resolve the release version
+        id: release
+        env:
+          DRY_RUN: ${{ github.event_name != 'push' || inputs.dry-run }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = push ]; then
+            tag="${{ github.ref_name }}"
+            version="${tag#dsh-v}"
+          else
+            # A manual run publishes whatever the bundles already declare.
+            version="$(node -p "require('./plugins/dsh/salesforce-development/package.json').version")"
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "release-dsh: '$version' is not a semver version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "dry_run=${DRY_RUN}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the bundles are publishable
+        env:
+          RELEASE_TAG: dsh-v${{ steps.release.outputs.version }}
+        run: node plugins/dsh/tools/dsh-convert/verify-publish.mjs
+
+      - name: Stage the bundles
+        if: steps.release.outputs.dry_run != 'true'
+        run: |
+          set -euo pipefail
+          staged=""
+          for dir in $(node -e "import('./plugins/dsh/tools/dsh-convert/verify-publish.mjs').then(m => console.log(m.bundleDirs().join('\n')))"); do
+            name="$(node -p "require('./$dir/package.json').name")"
+            echo "::group::staging $name"
+            out="$(cd "$dir" && npm stage publish --access public)"
+            echo "$out"
+            echo "::endgroup::"
+            id="$(printf '%s' "$out" | grep -Eio 'stage[- ]id[: ]+[A-Za-z0-9-]+' | head -1 | sed -E 's/.*[: ]//' || true)"
+            staged="${staged}- \`$name\` stage id: ${id:-see log}"$'\n'
+          done
+          {
+            echo "### Staged releases for \`dsh-v${{ steps.release.outputs.version }}\`"
+            echo ""
+            echo "${staged}"
+            echo "Approve with \`npm stage approve <id>\` from an account with 2FA."
+          } >> "$GITHUB_STEP_SUMMARY"

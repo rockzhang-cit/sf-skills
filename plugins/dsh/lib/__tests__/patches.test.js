@@ -93,3 +93,20 @@ test('the reference parser agrees with ours when it is available', t => {
     assert.deepEqual(parse(text), reference(text), `${name}: parsers disagree`)
   }
 })
+
+test('flow sequences read like YAML, not like JSON', () => {
+  // The release workflow triggers on `['dsh-v*']`; a JSON-only reader turned
+  // every unquoted or single-quoted flow sequence into a parse error.
+  assert.deepEqual(parse("tags: ['dsh-v*', main]"), { tags: ['dsh-v*', 'main'] })
+  assert.deepEqual(parse('tags: [a, b]'), { tags: ['a', 'b'] })
+  assert.deepEqual(parse('empty: []'), { empty: [] })
+  assert.deepEqual(parse('- [1, 2]'), [[1, 2]])
+  assert.deepEqual(parse('mixed: ["a, b", \'c\', 3]'), { mixed: ['a, b', 'c', 3] })
+})
+
+test('the release workflow is valid YAML with a stage-only trigger', () => {
+  const workflow = parse(readFileSync(join(dshRoot, '..', '..', '.github', 'workflows', 'release-dsh.yml'), 'utf8'))
+  assert.deepEqual(workflow.on.push.tags, ['dsh-v*'])
+  assert.equal(workflow.permissions['id-token'], 'write')
+  assert.equal(workflow.on.pull_request, undefined, 'a pull request must never reach the registry')
+})

@@ -1,0 +1,37 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+/** The repository root, four levels above `plugins/dsh/lib/__tests__`. */
+const repo = join(import.meta.dirname, '..', '..', '..', '..')
+
+function workflow() {
+  return readFileSync(join(repo, '.github', 'workflows', 'release-dsh.yml'), 'utf8')
+}
+
+test('release workflow stages with OIDC and no long-lived token', () => {
+  const wf = workflow()
+  assert.match(wf, /id-token: write/u)
+  assert.match(wf, /npm stage publish --access public/u)
+  assert.match(wf, /actions\/checkout@v6/u)
+  assert.ok(!/NPM_TOKEN|npm_token/u.test(wf), 'workflow must not use a token secret')
+  assert.ok(!/npm publish(?!\s+--)/u.test(wf), 'must stage, never publish directly')
+})
+
+test('release workflow runs only from a dsh-v tag or by hand', () => {
+  const wf = workflow()
+  assert.match(wf, /tags:\s*\['dsh-v\*'\]/u)
+  assert.match(wf, /workflow_dispatch:/u)
+  assert.ok(!/^\s*pull_request:/mu.test(wf), 'a pull request must never reach the registry')
+})
+
+test('release workflow verifies the packages before staging them', () => {
+  const wf = workflow()
+  const verify = wf.indexOf('verify-publish.mjs')
+  const stage = wf.indexOf('npm stage publish')
+  assert.ok(verify >= 0, 'workflow must run verify-publish.mjs')
+  assert.ok(verify < stage, 'verification must precede staging')
+  assert.match(wf, /node-version-file: \.nvmrc/u)
+  assert.match(wf, /RELEASE_TAG: dsh-v\$\{\{ steps\.release\.outputs\.version \}\}/u)
+})
