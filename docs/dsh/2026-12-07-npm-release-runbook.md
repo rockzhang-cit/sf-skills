@@ -25,13 +25,32 @@ npm stage publish --access public
 | 字段 | 值 |
 | --- | --- |
 | Publisher | GitHub Actions |
-| Organization or user | `rockzhang-cit` |
+| Organization or user | `rockzhang-cit`（与 `repository.url` 大小写逐字节一致） |
 | Repository | `sf-skills` |
-| Workflow filename | `release-dsh.yml` |
+| Workflow filename | `release-dsh.yml`（只写文件名，不含路径） |
 | Environment | 留空 |
-| Allowed actions | `npm publish`（staged） |
+| Allowed actions | **Allow stage publish**（对应 `npm stage publish`） |
 
-再执行 `npm stage approve <stage-id>` 上线首个版本。**22 个包都要各自绑定一次。**
+> **Allowed actions 必须选 stage publish，不是 npm publish。** 我们的 workflow 跑的是
+> `npm stage publish`；只勾 “Allow npm publish” 会让 OIDC 换来的凭据没有 staging 权限。
+> 两个开关相互独立，CLI 对应 `--allow-stage-publish` 与 `--allow-publish`。
+
+也可以用 CLI 批量配置（`npm@>=11.15.0`，每个包需一次 2FA）：
+
+```powershell
+npm trust github @rockzhang/dsh-sf-integration `
+  --file release-dsh.yml --repo rockzhang-cit/sf-skills `
+  --allow-stage-publish --yes
+```
+
+再执行 `npm stage approve <stage-id>` 上线首个版本。**22 个包都要各自绑定一次**——
+`npm trust` 与网页表单都是按包配置的，一次 workflow 运行可以发布全部 22 个包。
+
+### 配置前必查：repository 字段
+
+Trusted Publishing 会把 `package.json` 的 `repository.url` 与 OIDC 声明里的 GitHub 仓库
+**逐字节比对**（含 owner 大小写），不一致会在 tarball 上传后以 E422 失败。生成器统一写入
+`git+https://github.com/rockzhang-cit/sf-skills.git`，`publish.test.js` 会校验 22 个包全部一致。
 
 ## 此后：打 tag 即发布
 

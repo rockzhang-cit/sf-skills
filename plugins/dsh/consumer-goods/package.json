@@ -15,6 +15,15 @@
   "engines": {
     "node": ">=22.14.0"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rockzhang-cit/sf-skills.git",
+    "directory": "plugins/dsh/consumer-goods"
+  },
+  "homepage": "https://github.com/rockzhang-cit/sf-skills/tree/main/plugins/dsh#readme",
+  "bugs": {
+    "url": "https://github.com/rockzhang-cit/sf-skills/issues"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

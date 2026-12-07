@@ -71,3 +71,18 @@ test('all bundles share one version, because one tag releases them together', ()
   assert.equal(versions.size, 1, `bundles disagree on the version: ${[...versions].join(', ')}`)
   assert.match([...versions][0], /^\d+\.\d+\.\d+/u)
 })
+
+test('every bundle points npm at the repo that runs the release workflow', () => {
+  // Trusted publishing checks the manifest's repository against the GitHub
+  // repository the OIDC token names, so a missing or wrong entry rejects
+  // every tokenless stage publish.
+  const dirs = readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, 'package.json')))
+  assert.equal(dirs.length, 22)
+  for (const entry of dirs) {
+    const manifest = JSON.parse(readFileSync(join(root, entry.name, 'package.json'), 'utf8'))
+    assert.equal(manifest.repository?.url, 'git+https://github.com/rockzhang-cit/sf-skills.git', `${entry.name} repository`)
+    assert.equal(manifest.repository.directory, `plugins/dsh/${entry.name}`, `${entry.name} repository.directory`)
+    assert.match(manifest.homepage ?? '', /rockzhang-cit\/sf-skills/u, `${entry.name} homepage`)
+  }
+})

@@ -167,6 +167,9 @@ export function bundleManifest(manifest, identity, files) {
     exports: { '.': './index.js', './locale/*.json': './locale/*.json' },
     peerDependencies: { '@deepseek-ai/cordis': '*' },
     engines: { node: '>=22.14.0' },
+    repository: { type: 'git', url: 'git+https://github.com/rockzhang-cit/sf-skills.git', directory: `plugins/dsh/${identity.slug}` },
+    homepage: 'https://github.com/rockzhang-cit/sf-skills/tree/main/plugins/dsh#readme',
+    bugs: { url: 'https://github.com/rockzhang-cit/sf-skills/issues' },
     dsh: {
       bundle: {
         patch: './cordis.patch.yml',
