@@ -537,7 +537,7 @@ export function renderReadme(pluginDir, manifest, identity) {
  * @param bundleDir - the bundle directory to write into.
  */
 export function snapshotPlugin(pluginDir, bundleDir) {
-  const entries = ['.claude-plugin', '.mcp.json', 'skills', 'commands', 'agents', 'hooks', 'scripts', 'bin', 'vendor']
+  const entries = ['.claude-plugin', '.mcp.json', 'skills', 'commands', 'agents', 'hooks', 'scripts', 'bin', 'vendor', 'references', 'prompts', 'catalog']
   for (const entry of entries) {
     const from = join(pluginDir, entry)
     if (existsSync(from)) cpSync(from, join(bundleDir, 'plugin', entry), { recursive: true, force: true })
@@ -593,7 +593,7 @@ export function renderBundle(pluginDir, options = {}) {
       description: manifest.description ?? '',
     },
   }, null, 2) + '\n')
-  const files = ['index.js', 'cordis.patch.yml', 'README.md', 'locale', 'lib', 'lifecycle.js', 'guards.js', 'command.js', 'preset.js']
+  const files = ['index.js', 'cordis.patch.yml', 'README.md', 'locale', 'lib', 'plugin', 'lifecycle.js', 'guards.js', 'command.js', 'preset.js']
   writeFileSync(join(dir, 'package.json'), JSON.stringify(bundleManifest(manifest, identity, files), null, 2) + '\n')
   return { dir, files, identity }
 }

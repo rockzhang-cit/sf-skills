@@ -26,6 +26,7 @@
     "README.md",
     "locale",
     "lib",
+    "plugin",
     "lifecycle.js",
     "guards.js",
     "command.js",

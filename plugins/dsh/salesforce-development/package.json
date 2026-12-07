@@ -20,7 +20,8 @@
     "preset.js",
     "command.js",
     "locale",
-    "icon.svg"
+    "icon.svg",
+    "plugin"
   ],
   "engines": {
     "node": ">=22.14.0"
