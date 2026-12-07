@@ -188,6 +188,13 @@ function splitKey(text) {
     const raw = JSON.parse(text.slice(0, end + 1))
     return { key: raw, rest: text.slice(end + 1).replace(/^:/u, '').trim() }
   }
+  // A single-quoted key such as `'on':` is a plain string key, not the
+  // characters with the quotes still on them.
+  if (text.startsWith("'")) {
+    const end = text.indexOf("'", 1)
+    const raw = text.slice(0, end + 1).slice(1, -1).replaceAll("''", "'")
+    return { key: raw, rest: text.slice(end + 1).replace(/^:/u, '').trim() }
+  }
   const at = text.indexOf(':')
   return { key: text.slice(0, at).trim(), rest: text.slice(at + 1).trim() }
 }
