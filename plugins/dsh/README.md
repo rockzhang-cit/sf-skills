@@ -80,6 +80,32 @@ prints what each bundle published. A bundle that fails to load appears with an
 `error` field; a bundle that degrades (for example no `ctx.commands`) appears
 with `warnings`.
 
+A bundle is a package, not a checkout: everything it reads at run time lives in
+`plugin/`, the snapshot the generator copies from `plugins/builder/<slug>/`. To
+prove that, one test packs a bundle, installs the tarball into an empty project
+and asks the installed copy for its skills:
+
+```
+node --test lib/__tests__/installed.test.js
+```
+
+## Publish
+
+Each bundle is published as `@rockzhang/dsh-sf-<slug>`:
+
+```
+npm stage publish --access public      # uploads to the staging queue
+npm stage approve <stage-id>           # a maintainer with 2FA makes it live
+```
+
+Staged publishing means CI never holds a token that can publish, and a wrong tag
+cannot reach the registry unreviewed. A `dsh-v<version>` tag runs
+`.github/workflows/release-dsh.yml`, which verifies every bundle with
+`tools/dsh-convert/verify-publish.mjs` and stages them through OIDC — the first
+release of each package has to be published by hand to bind it to the workflow.
+Full procedure: [the runbook](../../docs/dsh/2026-12-07-npm-release-runbook.md).
+Staging needs npm ≥ 11.15.0 on Node ≥ 22.14.0.
+
 ## Known gaps
 
 - **Per-agent skill filters.** `agents/*.md` may declare `skills:`; a DSH preset
