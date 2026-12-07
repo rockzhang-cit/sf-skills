@@ -3,7 +3,7 @@ name: Release DSH plugins
 # Staged publishing puts each tarball in a review queue; a maintainer approves
 # it with `npm stage approve <id>` before anything becomes installable. That is
 # why this job needs an OIDC token and no long-lived npm secret.
-on:
+'on':
   push:
     tags: ['dsh-v*']  workflow_dispatch:
     inputs:

@@ -106,6 +106,9 @@ test('flow sequences read like YAML, not like JSON', () => {
 
 test('the release workflow is valid YAML with a stage-only trigger', () => {
   const workflow = parse(readFileSync(join(dshRoot, '..', '..', '.github', 'workflows', 'release-dsh.yml'), 'utf8'))
+  // Quoted, because YAML 1.1 readers turn a bare `on` into the boolean true
+  // and GitHub then reports "Workflow does not have workflow_dispatch trigger".
+  assert.ok(Object.hasOwn(workflow, 'on'), 'the trigger key must stay the string "on"')
   assert.deepEqual(workflow.on.push.tags, ['dsh-v*'])
   assert.equal(workflow.permissions['id-token'], 'write')
   assert.equal(workflow.on.pull_request, undefined, 'a pull request must never reach the registry')
