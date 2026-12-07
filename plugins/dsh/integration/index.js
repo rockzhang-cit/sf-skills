@@ -42,10 +42,21 @@ export const DEFAULT_CONFIG = Object.freeze({
 
 /**
  * The repository root this bundle lives in.
+ *
+ * Only valid inside a checkout: an installed package has no `plugins/builder`
+ * three levels up. Runtime code must use {@link pluginRoot}.
  * @returns the absolute path.
  */
 export function repoRoot() {
   return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+}
+
+/**
+ * The upstream resources this bundle ships beside `index.js`.
+ * @returns the absolute path.
+ */
+export function pluginRoot() {
+  return join(dirname(fileURLToPath(import.meta.url)), 'plugin')
 }
 
 /**
@@ -54,7 +65,7 @@ export function repoRoot() {
  * @returns the absolute path.
  */
 export function upstreamDir(configured) {
-  return configured === undefined ? join(repoRoot(), UPSTREAM) : resolve(String(configured))
+  return configured === undefined ? pluginRoot() : resolve(String(configured))
 }
 
 /**
