@@ -528,6 +528,23 @@ export function renderReadme(pluginDir, manifest, identity) {
 }
 
 /**
+ * Copy the upstream resources a bundle reads into `<bundle>/plugin`.
+ *
+ * Upstream resources are read through `${CLAUDE_PLUGIN_ROOT}`, which the bundle
+ * resolves to this snapshot. Shipping them keeps the tarball self-contained:
+ * `plugins/builder` does not exist next to an installed package.
+ * @param pluginDir - the upstream plugin directory.
+ * @param bundleDir - the bundle directory to write into.
+ */
+export function snapshotPlugin(pluginDir, bundleDir) {
+  const entries = ['.claude-plugin', '.mcp.json', 'skills', 'commands', 'agents', 'hooks', 'scripts', 'bin', 'vendor']
+  for (const entry of entries) {
+    const from = join(pluginDir, entry)
+    if (existsSync(from)) cpSync(from, join(bundleDir, 'plugin', entry), { recursive: true, force: true })
+  }
+}
+
+/**
  * Write one converted bundle.
  * @param pluginDir - the upstream plugin directory.
  * @param options - `{ outRoot }` where bundles are written.
@@ -549,7 +566,13 @@ export function renderBundle(pluginDir, options = {}) {
     const from = entry === 'lib' ? join(dshRoot, entry) : join(dshRoot, PILOT, entry)
     if (!existsSync(from)) continue
     const to = join(dir, entry)
-    cpSync(from, to, { recursive: true, force: true })
+    cpSync(from, to, {
+      recursive: true,
+      force: true,
+      // Tests exercise the shared modules in place; a published bundle needs
+      // none of them and would ship a second copy of the whole suite.
+      filter: source => !/[\\/]__tests__(?:[\\/]|$)/u.test(source),
+    })
     // The shared hook modules are written against the pilot's layout, where
     // they sit one level below `lib`; copied beside `lib` they import `./lib`.
     if (/\.js$/u.test(entry) && existsSync(to)) {
@@ -558,6 +581,7 @@ export function renderBundle(pluginDir, options = {}) {
   }
 
   const index = renderIndex(manifest, identity)
+  snapshotPlugin(pluginDir, dir)
   writeFileSync(join(dir, 'index.js'), index)
   const patch = renderPatch(pluginDir, manifest, identity, { publish: true })
   writeFileSync(join(dir, 'cordis.patch.yml'), patch)

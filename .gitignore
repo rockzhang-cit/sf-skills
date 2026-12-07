@@ -252,3 +252,10 @@ validation_results.json
 !plugins/dsh/**/lib/**
 !plugins/dsh/**/__tests__/
 !plugins/dsh/**/__tests__/**
+# The snapshot ships upstream's runnable resources, including the LSP host in
+# `bin/` and the vendored apex-ls build in `vendor/apex-ls/dist/`; the global
+# `bin/` and `dist/` rules would otherwise drop them from the published package.
+!plugins/dsh/**/plugin/bin/
+!plugins/dsh/**/plugin/bin/**
+!plugins/dsh/**/plugin/vendor/
+!plugins/dsh/**/plugin/vendor/**
