@@ -1,7 +1,7 @@
 {
-  "name": "dsh-sf-service-omni",
+  "name": "@rockzhang/dsh-sf-service-omni",
   "version": "0.3.0",
-  "private": true,
+  "private": false,
   "description": "Set up Omni work routing: queues, presence statuses, agent capacity, Case and VoiceCall routing flows, skills-based and attribute routing, agent work sharing, classic Omni Supervisor surface setup, and read-only Omni readiness analysis.",
   "type": "module",
   "main": "index.js",
@@ -11,6 +11,9 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*"
+  },
+  "engines": {
+    "node": ">=22.14.0"
   },
   "dsh": {
     "bundle": {

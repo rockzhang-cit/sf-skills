@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-dx-isv-partner
-      name: dsh-sf-dx-isv-partner
+      name: "@rockzhang/dsh-sf-dx-isv-partner"
       config: {}

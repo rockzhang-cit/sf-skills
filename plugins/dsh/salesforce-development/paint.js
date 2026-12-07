@@ -15,8 +15,8 @@
  * @module ./paint
  */
 
-import { expandCommand, hookEnv, splitCommand } from '../lib/lifecycle.js'
-import { pythonCommand } from '../lib/hooks.js'
+import { expandCommand, hookEnv, splitCommand } from './lib/lifecycle.js'
+import { pythonCommand } from './lib/hooks.js'
 
 /** Surfaces the plugin's own commands expect to have been painted. */
 export const PAINTED_VERBS = Object.freeze({

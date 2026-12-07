@@ -11,8 +11,8 @@
  * @module ./lifecycle
  */
 
-import { claudeToolName } from '../lib/hooks.js'
-import { lifecycleSpecs, lifecyclePayload, matcherAdmits, conditionHolds, runSpecs } from '../lib/lifecycle.js'
+import { claudeToolName } from './lib/hooks.js'
+import { lifecycleSpecs, lifecyclePayload, matcherAdmits, conditionHolds, runSpecs } from './lib/lifecycle.js'
 
 /** Events that observe tools; they carry a tool name and payload fields. */
 const TOOL_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure'])

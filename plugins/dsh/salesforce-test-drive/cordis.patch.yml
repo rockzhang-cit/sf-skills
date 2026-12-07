@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-salesforce-test-drive
-      name: dsh-sf-salesforce-test-drive
+      name: "@rockzhang/dsh-sf-salesforce-test-drive"
       config: {}

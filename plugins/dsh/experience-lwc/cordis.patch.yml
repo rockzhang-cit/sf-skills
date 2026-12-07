@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: hooks (1 event(s) in plugin.json: PreToolUse hooks become tools/pre-execute policy, other events become agent/session listeners); hooks (hooks/codex-hooks.json targets Codex, not Claude Code: not converted)
 - insert:
     - id: sf-experience-lwc
-      name: dsh-sf-experience-lwc
+      name: "@rockzhang/dsh-sf-experience-lwc"
       config: {}

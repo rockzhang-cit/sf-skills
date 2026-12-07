@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-experience-cms
-      name: dsh-sf-experience-cms
+      name: "@rockzhang/dsh-sf-experience-cms"
       config: {}

@@ -1,7 +1,7 @@
 {
-  "name": "dsh-sf-service-itsm",
+  "name": "@rockzhang/dsh-sf-service-itsm",
   "version": "0.2.0",
-  "private": true,
+  "private": false,
   "description": "Set up the initial Agentforce for IT Service foundation: enable and validate Agentforce Studio, configure Employee and Fulfiller agents, assign ITSM Agentforce permissions, and grant agent runtime access.",
   "type": "module",
   "main": "index.js",
@@ -11,6 +11,9 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*"
+  },
+  "engines": {
+    "node": ">=22.14.0"
   },
   "dsh": {
     "bundle": {

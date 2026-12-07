@@ -26,8 +26,8 @@
 
 import { existsSync } from 'node:fs'
 
-import { buildPayload, claudeToolName, hookArgv, parseDecision, pythonCommand } from '../lib/hooks.js'
-import { conditionHolds, hookEnv, lifecycleSpecs, matcherAdmits } from '../lib/lifecycle.js'
+import { buildPayload, claudeToolName, hookArgv, parseDecision, pythonCommand } from './lib/hooks.js'
+import { conditionHolds, hookEnv, lifecycleSpecs, matcherAdmits } from './lib/lifecycle.js'
 
 /** A guard hook gets a shorter budget than a lifecycle hook: it is on the hot path. */
 export const GUARD_TIMEOUT_MS = 15_000

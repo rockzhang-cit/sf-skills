@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-consumer-goods
-      name: dsh-sf-consumer-goods
+      name: "@rockzhang/dsh-sf-consumer-goods"
       config: {}

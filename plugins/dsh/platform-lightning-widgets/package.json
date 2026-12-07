@@ -1,7 +1,7 @@
 {
-  "name": "dsh-sf-platform-lightning-widgets",
+  "name": "@rockzhang/dsh-sf-platform-lightning-widgets",
   "version": "0.4.0",
-  "private": true,
+  "private": false,
   "description": "Build Lightning Types and Agentforce action widgets: generate custom Lightning Types, coordinate Apex-backed Lightning Type widgets and MCP tool result widgets, and generate rich display widgets for agent actions. Use when building the UI a custom Lightning Type or an Agentforce/MCP action renders — custom Lightning Type definitions and their widget components.",
   "type": "module",
   "main": "index.js",
@@ -11,6 +11,9 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*"
+  },
+  "engines": {
+    "node": ">=22.14.0"
   },
   "dsh": {
     "bundle": {

@@ -1,0 +1,65 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { bundleManifest } from '../../tools/dsh-convert/generate.mjs'
+
+const root = join(import.meta.dirname, '..', '..')
+
+test('bundles are publishable, not private', () => {
+  const manifest = bundleManifest(
+    { version: '0.1.0', license: 'Apache-2.0' },
+    { pkg: '@rockzhang/dsh-sf-x', slug: 'x' },
+    ['index.js', 'lib'],
+  )
+  assert.equal(manifest.private, false)
+  assert.equal(manifest.engines.node, '>=22.14.0')
+  assert.ok(!manifest.files.includes('..'))
+})
+
+test('every generated bundle ships a self-contained lib', () => {
+  for (const slug of ['commerce-b2b', 'integration', 'salesforce-code-quality']) {
+    for (const file of ['skills.js', 'mcp.js', 'commands.js', 'agents.js']) {
+      assert.ok(existsSync(join(root, slug, 'lib', file)), `${slug}/lib/${file} missing`)
+    }
+  }
+})
+
+test('the pilot resolves its lib inside its own package', () => {
+  const index = readFileSync(join(root, 'salesforce-development', 'index.js'), 'utf8')
+  assert.ok(!/from '\.\.\/lib\//u.test(index), 'pilot still imports ../lib')
+  assert.ok(existsSync(join(root, 'salesforce-development', 'lib', 'skills.js')), 'pilot/lib/skills.js missing')
+})
+
+test('no bundle imports across its package boundary', () => {
+  for (const slug of ['integration', 'salesforce-code-quality', 'salesforce-development']) {
+    for (const file of ['index.js', 'guards.js', 'lifecycle.js', 'paint.js']) {
+      const path = join(root, slug, file)
+      if (!existsSync(path)) continue
+      const text = readFileSync(path, 'utf8')
+      assert.ok(!/from '\.\.\//u.test(text), `${slug}/${file} imports outside its package`)
+    }
+  }
+})
+
+test('published manifests carry the rockzhang scope', () => {
+  const onDisk = JSON.parse(readFileSync(join(root, 'integration', 'package.json'), 'utf8'))
+  assert.match(onDisk.name, /^@rockzhang\/dsh-sf-/u)
+  assert.equal(onDisk.private, false)
+})
+
+test('bundles never ship test files', () => {
+  for (const slug of ['salesforce-development', 'integration']) {
+    assert.ok(!existsSync(join(root, slug, 'lib', '__tests__')), `${slug}/lib/__tests__ must not ship`)
+  }
+})
+
+test('every bundle on disk is publishable, pilot included', () => {
+  const bundles = ['salesforce-development', 'integration', 'agentforce-adlc', 'service-omni']
+  for (const slug of bundles) {
+    const manifest = JSON.parse(readFileSync(join(root, slug, 'package.json'), 'utf8'))
+    assert.match(manifest.name, /^@rockzhang\/dsh-sf-/u, `${slug} is not scoped`)
+    assert.equal(manifest.private, false, `${slug} is still private`)
+    assert.ok(!manifest.files.some(entry => entry.includes('..')), `${slug} ships a path outside its directory`)
+  }
+})

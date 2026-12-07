@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-service-omni
-      name: dsh-sf-service-omni
+      name: "@rockzhang/dsh-sf-service-omni"
       config: {}

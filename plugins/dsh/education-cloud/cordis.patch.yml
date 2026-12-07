@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-education-cloud
-      name: dsh-sf-education-cloud
+      name: "@rockzhang/dsh-sf-education-cloud"
       config: {}

@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-platform-trust-security
-      name: dsh-sf-platform-trust-security
+      name: "@rockzhang/dsh-sf-platform-trust-security"
       config: {}

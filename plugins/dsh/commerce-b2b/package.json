@@ -1,7 +1,7 @@
 {
-  "name": "dsh-sf-commerce-b2b",
+  "name": "@rockzhang/dsh-sf-commerce-b2b",
   "version": "0.1.2",
-  "private": true,
+  "private": false,
   "description": "Customize an existing Salesforce B2B Commerce storefront with the Salesforce Open Code storefront library: bring the official open-source library into site metadata, map out-of-the-box commerce definitions to storefront equivalents, and swap selected definitions. Use for B2B Commerce library integration, mapping lookup, or replacement work in Experience Builder site metadata.",
   "type": "module",
   "main": "index.js",
@@ -11,6 +11,9 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*"
+  },
+  "engines": {
+    "node": ">=22.14.0"
   },
   "dsh": {
     "bundle": {

@@ -132,7 +132,7 @@ export function pluginIdentity(manifest) {
   return {
     slug,
     provider,
-    pkg: `dsh-${provider}`,
+    pkg: `@rockzhang/dsh-${provider}`,
     rowId: provider,
     constant: provider.replace(/-/gu, '_').toUpperCase(),
   }
@@ -149,12 +149,13 @@ export function bundleManifest(manifest, identity, files) {
   return {
     name: identity.pkg,
     version: manifest.version ?? '0.1.0',
-    private: true,
+    private: false,
     description: manifest.description ?? identity.slug,
     type: 'module',
     main: 'index.js',
     exports: { '.': './index.js', './locale/*.json': './locale/*.json' },
     peerDependencies: { '@deepseek-ai/cordis': '*' },
+    engines: { node: '>=22.14.0' },
     dsh: {
       bundle: {
         patch: './cordis.patch.yml',
@@ -191,9 +192,9 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { discoverAgents, personaSection } from '../lib/agents.js'
-import { discoverCommands, registerCommands } from '../lib/commands.js'
-import { discoverSkills, getSkill, toProviderItems } from '../lib/skills.js'
+import { discoverAgents, personaSection } from './lib/agents.js'
+import { discoverCommands, registerCommands } from './lib/commands.js'
+import { discoverSkills, getSkill, toProviderItems } from './lib/skills.js'
 
 import { applyPreToolUseGuards } from './guards.js'
 import { applyLifecycle } from './lifecycle.js'
@@ -542,12 +543,18 @@ export function renderBundle(pluginDir, options = {}) {
   const dir = join(outRoot, identity.slug)
   mkdirSync(dir, { recursive: true })
 
-  // Shared runtime modules: the generated bundles import `../lib` and the two
-  // hook modules, so one copy lives beside them.
+  // Shared runtime modules: every bundle ships its own copy so the package is
+  // self-contained once installed, and its modules import `./lib` relatively.
   for (const entry of ['lib', 'lifecycle.js', 'guards.js', 'command.js', 'preset.js']) {
     const from = entry === 'lib' ? join(dshRoot, entry) : join(dshRoot, PILOT, entry)
     if (!existsSync(from)) continue
-    cpSync(from, join(dir, entry), { recursive: true, force: true })
+    const to = join(dir, entry)
+    cpSync(from, to, { recursive: true, force: true })
+    // The shared hook modules are written against the pilot's layout, where
+    // they sit one level below `lib`; copied beside `lib` they import `./lib`.
+    if (/\.js$/u.test(entry) && existsSync(to)) {
+      writeFileSync(to, readFileSync(to, 'utf8').replaceAll("from '../lib/", "from './lib/"))
+    }
   }
 
   const index = renderIndex(manifest, identity)

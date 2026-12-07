@@ -162,8 +162,8 @@
             config:
               customSkillDirs: []
           - id: architecture-review-skill-provider
-            name: dsh-sf-salesforce-code-quality
+            name: "@rockzhang/dsh-sf-salesforce-code-quality"
             config: {}
     - id: sf-salesforce-code-quality
-      name: dsh-sf-salesforce-code-quality
+      name: "@rockzhang/dsh-sf-salesforce-code-quality"
       config: {}

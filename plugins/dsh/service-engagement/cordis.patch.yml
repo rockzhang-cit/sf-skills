@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-service-engagement
-      name: dsh-sf-service-engagement
+      name: "@rockzhang/dsh-sf-service-engagement"
       config: {}

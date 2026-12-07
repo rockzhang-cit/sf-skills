@@ -1,7 +1,7 @@
 {
-  "name": "dsh-sf-platform-trust-security",
+  "name": "@rockzhang/dsh-sf-platform-trust-security",
   "version": "0.2.0",
-  "private": true,
+  "private": false,
   "description": "Protect and govern Salesforce data with Shield Platform Encryption and Salesforce Archive: configure encrypted fields and key-management options, search or restore archived records, monitor ArchiveActivity jobs, analyze retained storage, and mask or erase archived data. Use for encryption metadata and guidance or trusted-services archival and retention workflows.",
   "type": "module",
   "main": "index.js",
@@ -11,6 +11,9 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*"
+  },
+  "engines": {
+    "node": ">=22.14.0"
   },
   "dsh": {
     "bundle": {

@@ -207,7 +207,7 @@
             config:
               customSkillDirs: []
           - id: adlc-author-skill-provider
-            name: dsh-sf-agentforce-adlc
+            name: "@rockzhang/dsh-sf-agentforce-adlc"
             config: {}
     - id: preset-adlc-engineer
       name: ./preset.js
@@ -433,7 +433,7 @@
             config:
               customSkillDirs: []
           - id: adlc-engineer-skill-provider
-            name: dsh-sf-agentforce-adlc
+            name: "@rockzhang/dsh-sf-agentforce-adlc"
             config: {}
     - id: preset-adlc-orchestrator
       name: ./preset.js
@@ -604,7 +604,7 @@
             config:
               customSkillDirs: []
           - id: adlc-orchestrator-skill-provider
-            name: dsh-sf-agentforce-adlc
+            name: "@rockzhang/dsh-sf-agentforce-adlc"
             config: {}
     - id: preset-adlc-qa
       name: ./preset.js
@@ -913,8 +913,8 @@
             config:
               customSkillDirs: []
           - id: adlc-qa-skill-provider
-            name: dsh-sf-agentforce-adlc
+            name: "@rockzhang/dsh-sf-agentforce-adlc"
             config: {}
     - id: sf-agentforce-adlc
-      name: dsh-sf-agentforce-adlc
+      name: "@rockzhang/dsh-sf-agentforce-adlc"
       config: {}

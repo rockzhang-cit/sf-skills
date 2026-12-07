@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-dx-org-lifecycle
-      name: dsh-sf-dx-org-lifecycle
+      name: "@rockzhang/dsh-sf-dx-org-lifecycle"
       config: {}

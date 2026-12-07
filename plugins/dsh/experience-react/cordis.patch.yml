@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-experience-react
-      name: dsh-sf-experience-react
+      name: "@rockzhang/dsh-sf-experience-react"
       config: {}

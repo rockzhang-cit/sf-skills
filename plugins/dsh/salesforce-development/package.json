@@ -1,7 +1,7 @@
 {
-  "name": "dsh-sf-salesforce-development",
+  "name": "@rockzhang/dsh-sf-salesforce-development",
   "version": "0.1.0",
-  "private": true,
+  "private": false,
   "description": "Salesforce Development for DeepSeek Harness — metadata, Apex, deploy/retrieve, security and reporting skills from forcedotcom/sf-skills, with their slash commands, agent preset, safety hooks and MCP servers.",
   "type": "module",
   "main": "index.js",
@@ -11,12 +11,20 @@
     "./icon": "./icon.svg"
   },
   "files": [
-    "../lib",
+    "lib",
     "cordis.patch.yml",
     "index.js",
+    "guards.js",
+    "lifecycle.js",
+    "paint.js",
+    "preset.js",
+    "command.js",
     "locale",
     "icon.svg"
   ],
+  "engines": {
+    "node": ">=22.14.0"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

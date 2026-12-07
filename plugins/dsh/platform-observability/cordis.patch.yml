@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-platform-observability
-      name: dsh-sf-platform-observability
+      name: "@rockzhang/dsh-sf-platform-observability"
       config: {}

@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-dx-packaging
-      name: dsh-sf-dx-packaging
+      name: "@rockzhang/dsh-sf-dx-packaging"
       config: {}

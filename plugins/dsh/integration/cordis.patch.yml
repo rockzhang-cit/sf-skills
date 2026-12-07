@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-integration
-      name: dsh-sf-integration
+      name: "@rockzhang/dsh-sf-integration"
       config: {}

@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-mobile-development
-      name: dsh-sf-mobile-development
+      name: "@rockzhang/dsh-sf-mobile-development"
       config: {}

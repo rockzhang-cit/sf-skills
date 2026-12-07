@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-platform-lightning-widgets
-      name: dsh-sf-platform-lightning-widgets
+      name: "@rockzhang/dsh-sf-platform-lightning-widgets"
       config: {}

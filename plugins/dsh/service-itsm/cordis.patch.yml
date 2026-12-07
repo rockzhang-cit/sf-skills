@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-service-itsm
-      name: dsh-sf-service-itsm
+      name: "@rockzhang/dsh-sf-service-itsm"
       config: {}

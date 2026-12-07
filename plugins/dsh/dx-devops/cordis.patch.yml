@@ -10,5 +10,5 @@
 # Upstream capabilities mapped elsewhere: none
 - insert:
     - id: sf-dx-devops
-      name: dsh-sf-dx-devops
+      name: "@rockzhang/dsh-sf-dx-devops"
       config: {}
