@@ -20,7 +20,7 @@
  * @module ./generate
  */
 
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -558,6 +558,22 @@ export function renderReadme(pluginDir, manifest, identity) {
 }
 
 /**
+ * The upstream entries a bundle mirrors.
+ *
+ * `shared` is not optional: `agentforce-adlc` declares its PreToolUse and
+ * PostToolUse hooks as `"${CLAUDE_PLUGIN_ROOT}/shared/hooks/scripts/*.py"`, so a
+ * snapshot without it ships hook commands pointing at files that were never
+ * copied — and the guard silently allows every call it was meant to gate.
+ *
+ * Exported so `snapshot-fresh.test.js` compares exactly the tree this writes,
+ * rather than a second list that drifts from it.
+ */
+export const snapshotEntries = Object.freeze([
+  '.claude-plugin', '.mcp.json', 'skills', 'commands', 'agents', 'hooks',
+  'shared', 'scripts', 'bin', 'vendor', 'references', 'prompts', 'catalog',
+])
+
+/**
  * Copy the upstream resources a bundle reads into `<bundle>/plugin`.
  *
  * Upstream resources are read through `${CLAUDE_PLUGIN_ROOT}`, which the bundle
@@ -574,16 +590,15 @@ export function renderReadme(pluginDir, manifest, identity) {
  * @param bundleDir - the bundle directory to write into.
  */
 export function snapshotPlugin(pluginDir, bundleDir) {
-  // `shared` is not optional: `agentforce-adlc` declares its PreToolUse and
-  // PostToolUse hooks as `"${CLAUDE_PLUGIN_ROOT}/shared/hooks/scripts/*.py"`,
-  // so a snapshot without it ships hook commands pointing at files that were
-  // never copied — and the guard silently allows every call it was meant to
-  // gate.
-  const entries = ['.claude-plugin', '.mcp.json', 'skills', 'commands', 'agents', 'hooks', 'shared', 'scripts', 'bin', 'vendor', 'references', 'prompts', 'catalog']
-  for (const entry of entries) {
+  for (const entry of snapshotEntries) {
     const from = join(pluginDir, entry)
     if (!existsSync(from)) continue
-    cpSync(from, join(bundleDir, 'plugin', entry), {
+    // `cpSync` overwrites and adds, it never removes: a file upstream deleted
+    // stayed in the snapshot and shipped as if it were current. Clearing the
+    // entry first makes the copy the only source of what is there.
+    const to = join(bundleDir, 'plugin', entry)
+    if (existsSync(to)) rmSync(to, { recursive: true, force: true })
+    cpSync(from, to, {
       recursive: true,
       force: true,
       // A hook that has been run leaves a `__pycache__` beside it. `.gitignore`
@@ -624,8 +639,15 @@ export function renderBundle(pluginDir, options = {}) {
   if (loaded === undefined) return undefined
   const { manifest } = loaded
   const identity = pluginIdentity(manifest)
-  if (identity.slug === PILOT) return undefined
   const dir = join(outRoot, identity.slug)
+  if (identity.slug === PILOT) {
+    // The pilot is hand-written, but its `plugin/` is not: `pluginRoot()` reads
+    // resources from it, so it must track upstream like every other snapshot.
+    // This returned early before, which is why the pilot's snapshot drifted
+    // several upstream releases behind while the generated bundles stayed current.
+    if (existsSync(join(dir, 'plugin'))) snapshotPlugin(pluginDir, dir)
+    return undefined
+  }
   mkdirSync(dir, { recursive: true })
 
   // Shared runtime modules: every bundle ships its own copy so the package is
