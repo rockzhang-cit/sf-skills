@@ -55,7 +55,7 @@ export const COMMAND_NAME = /^[a-z][a-z0-9_-]*$/u
  * hand-edit one bundle's version, or the next `node
  * dsh/tools/dsh-convert/generate.mjs` puts the family back in disagreement.
  */
-export const BUNDLE_VERSION = '0.2.0'
+export const BUNDLE_VERSION = '0.2.1'
 
 /**
  * Registry names for a bundle's commands.
