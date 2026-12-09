@@ -23,7 +23,9 @@
  * @module ./lifecycle
  */
 
-import { buildPayload, runHook } from './hooks.js'
+import { sep } from 'node:path'
+
+import { INTERPRETERS, buildPayload, hookArgv, runHook } from './hooks.js'
 
 /** Default budget for one lifecycle hook; covers a cold Python start. */
 export const LIFECYCLE_TIMEOUT_MS = 20_000
@@ -68,14 +70,37 @@ export function hookEnv(config, root) {
  * @returns the command line with the placeholder substituted.
  */
 export function expandCommand(command, root) {
-  // JSON.stringify rejects lone surrogates, which a repo path cannot contain,
-  // and returns a fully quoted string — so no path, quote or backslash in it
-  // can glue onto the following argument or escape it.
-  const quoted = JSON.stringify(String(root))
-  return String(command)
-    .replace(/"\$\{CLAUDE_PLUGIN_ROOT\}"([\\/])/gu, (match, separator) => `${quoted}${separator}`)
-    .replace(/"\$\{CLAUDE_PLUGIN_ROOT\}"/gu, quoted)
-    .replace(/\$\{CLAUDE_PLUGIN_ROOT\}/gu, quoted)
+  // The substitution must be a *quoted* path on the command line but a *bare*
+  // path once {@link splitCommand} has removed the quotes. `JSON.stringify`
+  // supplied the first and destroyed the second: it escapes every backslash,
+  // so on Windows `C:\Users\x` became the literal `C:\\Users\\x`. Node tolerates
+  // that spelling in `existsSync`, which is why the guards stayed green while
+  // every spawned hook was handed a path nothing could resolve.
+  //
+  // Inside the quotes only `"` and `\` need escaping, so those are the only
+  // two; a Windows path keeps its own backslashes and gains none.
+  // Escape only at the end, on the assembled token: escaping the root first
+  // would double the backslashes that the separator normalisation later walks
+  // over, which is exactly the bug this function was fixed for.
+  const escape = text => String(text).replace(/["\\]/gu, char => `\\${char}`)
+  // The tail after the placeholder (`/scripts/sf-context`) is written with `/`
+  // in every upstream `plugin.json`; gluing it to a Windows root would give
+  // `C:\a\b/scripts/x`. Both spellings resolve, but a path with two separators
+  // cannot be copied out of a log and reproduced, so it is normalised here.
+  let out = String(command)
+  // Upstream writes the placeholder two ways and both must land on one path:
+  //   `"${CLAUDE_PLUGIN_ROOT}"/scripts/sf-context`   tail outside the quotes
+  //   `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/x.py"` tail inside the quotes
+  // The tail is always written with `/`, so it is normalised to `sep` as it is
+  // glued on; the result is one quoted token either way.
+  out = out.replace(/"\$\{CLAUDE_PLUGIN_ROOT\}"([\\/][^\s"]*)?/gu, (match, tail) =>
+    `"${escape(`${root}${(tail ?? '').replace(/[\\/]/gu, sep)}`)}"`)
+  out = out.replace(/"\$\{CLAUDE_PLUGIN_ROOT\}([\\/][^\s"]*)"/gu, (match, tail) =>
+    `"${escape(`${root}${(tail ?? '').replace(/[\\/]/gu, sep)}`)}"`)
+  // Whatever no longer carries quotes (a bare `$CLAUDE_PLUGIN_ROOT` the shell
+  // would expand unquoted) is substituted on its own.
+  out = out.replace(/\$\{CLAUDE_PLUGIN_ROOT\}/gu, () => escape(root))
+  return out
 }
 
 /**
@@ -90,10 +115,24 @@ export function splitCommand(command) {
   // quoted run glued to an unquoted one is a single token, and Windows paths
   // contain the whole line inside one pair of quotes. A small state machine
   // handles both, which a single regex cannot.
+  //
+  // Inside double quotes a backslash escapes the next character, as it does for
+  // a POSIX shell, so that is where `expandCommand` puts the one escape it
+  // needs — a Windows path keeps its own backslashes and gains none.
   let current = ''
   let quoted = false
   let started = false
+  let escaped = false
   for (const char of String(command)) {
+    if (escaped) {
+      current += char
+      escaped = false
+      continue
+    }
+    if (quoted && char === '\\') {
+      escaped = true
+      continue
+    }
     if (char === '"') {
       quoted = !quoted
       started = true
@@ -108,6 +147,9 @@ export function splitCommand(command) {
     current += char
     started = true
   }
+  // A dangling escape is a literal backslash: dropping it would silently move
+  // a file to a path the upstream never wrote.
+  if (escaped) current += '\\'
   if (started) tokens.push(current)
   return tokens.filter(token => token !== '')
 }
@@ -201,29 +243,85 @@ export function lifecyclePayload(event, extra = {}) {
 }
 
 /**
+ * Run one hook program through `ctx.shell`, the host's supported seam.
+ *
+ * `runHook` spawns a child with piped stdio, which the Windows file sandbox
+ * denies; `ctx.shell` is the documented path for a plugin that needs a
+ * program's stdin and stdout, and it is what `guards.js` and `paint.js` use.
+ * The return shape matches `runHook` so the caller does not care which ran it.
+ * @param spec - one hook spec.
+ * @param payload - the JSON object the hook reads from stdin.
+ * @param options - `{ config, root, timeoutMs, cwd, shell, logger }`.
+ * @returns `{ exitCode, signal, timedOut, stdout, stderr }`; never rejects.
+ */
+async function shellHook(spec, payload, options) {
+  const shell = options.shell
+  if (typeof shell?.resolve !== 'function' || typeof shell?.execute !== 'function') {
+    return { exitCode: null, signal: null, timedOut: false, stdout: '', stderr: 'no shell service' }
+  }
+  // `hookArgv` is what turns the upstream spelling into something this host
+  // can start: `python3 x.py` becomes `py -3 x.py` on Windows, the Bash shims
+  // become their Python/Node modules. `runHook` applies it internally; this
+  // path must apply it too, or the shell gets a program name the platform
+  // cannot resolve and the hook fails exactly as it did before.
+  const argv = hookArgv(spec.argv ?? [], process.platform)
+  const command = commandLine(argv)
+  if (command === '') return { exitCode: null, signal: null, timedOut: false, stdout: '', stderr: 'empty hook command' }
+  try {
+    const execution = await shell.execute(shell.resolve({
+      command,
+      workdir: options.cwd === '' ? undefined : options.cwd,
+      timeoutMs: options.timeoutMs ?? LIFECYCLE_TIMEOUT_MS,
+      stdin: JSON.stringify(payload ?? {}),
+      env: hookEnv(options.config ?? {}, options.root ?? ''),
+    }))
+    const result = await execution.result()
+    return {
+      exitCode: result.exitCode ?? null,
+      signal: result.signal ?? null,
+      timedOut: result.timedOut === true,
+      stdout: String(result.stdout?.text ?? ''),
+      stderr: String(result.stderr?.text ?? ''),
+    }
+  } catch (error) {
+    return {
+      exitCode: null,
+      signal: null,
+      timedOut: false,
+      stdout: '',
+      stderr: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+/**
  * Run every spec registered for one event, in declaration order.
  *
  * Hooks are sequential because the upstream ones write shared state (telemetry
  * buffers, journey history); running them concurrently would race that state.
  * @param specs - specs for this event, already filtered by matcher.
  * @param payload - the event payload.
- * @param options - `{ config, root, timeoutMs, cwd, spawn, logger }`.
- * @returns `{ texts }`: stdout of the hooks that exited 0, in order.
+ * @param options - `{ config, root, timeoutMs, cwd, spawn, shell, logger }`.
+ * @returns `{ texts }`: the text of the hooks that exited 0, in order.
  */
 export async function runSpecs(specs, payload, options = {}) {
   const texts = []
   for (const spec of specs) {
     let result
     try {
-      result = await runHook({
-        argv: spec.argv,
-        env: hookEnv(options.config ?? {}, options.root ?? ''),
-        payload,
-        timeoutMs: options.timeoutMs ?? LIFECYCLE_TIMEOUT_MS,
-        cwd: options.cwd,
-        spawn: options.spawn,
-        logger: options.logger,
-      })
+      // The shell service is the only seam the sandbox admits, so it is tried
+      // first; `spawn` remains for a host that injects one (tests, POSIX).
+      result = options.shell !== undefined
+        ? await shellHook(spec, payload, options)
+        : await runHook({
+          argv: spec.argv,
+          env: hookEnv(options.config ?? {}, options.root ?? ''),
+          payload,
+          timeoutMs: options.timeoutMs ?? LIFECYCLE_TIMEOUT_MS,
+          cwd: options.cwd,
+          spawn: options.spawn,
+          logger: options.logger,
+        })
     } catch (error) {
       options.logger?.warn?.(`lifecycle: "${spec.command}" could not run: ${error instanceof Error ? error.message : String(error)}`)
       continue
@@ -234,11 +332,58 @@ export async function runSpecs(specs, payload, options = {}) {
     }
     if (result.exitCode !== 0) {
       const stderr = String(result.stderr ?? '').trim()
-      if (stderr !== '') options.logger?.warn?.(`lifecycle: "${spec.command}" exited ${result.exitCode}: ${stderr.slice(0, 500)}`)
+      // A hook that could not start at all says so, loudly: the earlier
+      // version returned "no spawn available" and the caller read it as a
+      // quiet non-event, so the whole Hook surface stayed silent.
+      const reason = stderr !== '' ? stderr.slice(0, 500) : 'no output'
+      options.logger?.warn?.(`lifecycle: "${spec.command}" exited ${String(result.exitCode)}: ${reason}`)
       continue
     }
-    const text = String(result.stdout ?? '').trim()
+    const text = hookText(result.stdout)
     if (text !== '') texts.push(text)
   }
   return { texts }
+}
+
+/**
+ * Quote argv into a command line for `ctx.shell.resolve`.
+ * @param argv - the tokens to run.
+ * @returns a command line the executor can spawn.
+ */
+export function commandLine(argv) {
+  return argv.map(token => (/[\s"']/u.test(token) ? `"${token.replace(/"/gu, '\\"')}"` : token)).join(' ')
+}
+
+/**
+ * What a hook said, as model context.
+ *
+ * A hook speaks the Claude Code protocol: one JSON object on stdout carrying
+ * the text in `output` (the advisory field) or `systemMessage` (the user-facing
+ * one). Delivering the raw line would hand the model a JSON blob instead of
+ * the assessment inside it — for `post-tool-validate.py`, the 165-point SLDS
+ * score it exists to report. Plain text is delivered as written, because a
+ * hook that prints prose meant every character of it.
+ * @param stdout - a hook's stdout.
+ * @returns the text to deliver, or an empty string.
+ */
+export function hookText(stdout) {
+  const raw = String(stdout ?? '').trim()
+  if (raw === '') return ''
+  if (!raw.startsWith('{')) return raw
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return raw
+  }
+  if (parsed === null || typeof parsed !== 'object') return raw
+  // `output` first: it is the advisory payload (`post-tool-validate.py`'s
+  // score), and a hook that sets both meant the assessment for the model.
+  for (const field of ['output', 'systemMessage', 'hookSpecificOutput']) {
+    const value = field === 'hookSpecificOutput' ? parsed.hookSpecificOutput?.additionalContext : parsed[field]
+    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+  }
+  // `{"continue": true}` with nothing else is a hook saying "nothing to
+  // report". Delivering it would spend a message on an empty answer.
+  return ''
 }

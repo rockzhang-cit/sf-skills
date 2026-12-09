@@ -54,7 +54,7 @@ const PKG = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
  * entry point actually touches, so a profile missing one of them degrades
  * instead of going dark.
  */
-export const inject = ['skills', 'commands', 'agentPresets', 'systemPrompt']
+export const inject = ['skills', 'commands', 'agentPresets', 'systemPrompt', 'shell', 'agents']
 
 /** Provider name reported on every skill this bundle publishes. */
 export const PROVIDER = 'sf-salesforce-development'
@@ -491,7 +491,7 @@ export function apply(ctx, rawConfig) {
   // `skills` and `commands` are already available here; waiting for them
   // too only delays nothing.
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['skills', 'commands', 'agentPresets', 'systemPrompt'], child => {
+    ctx.inject(['skills', 'commands', 'agentPresets', 'systemPrompt', 'shell', 'agents'], child => {
       if (typeof child.effect === 'function') child.effect(() => publish(child, source, config))
       else publish(child, source, config)
       return

@@ -24,7 +24,7 @@ import { applyLifecycle } from './lifecycle.js'
 export const name = '@rockzhang/dsh-sf-salesforce-test-drive'
 
 /** Services this plugin publishes into; all of them arrive after loading. */
-export const inject = ['skills', 'commands', 'agentPresets', 'systemPrompt']
+export const inject = ['skills', 'commands', 'agentPresets', 'systemPrompt', 'shell', 'agents']
 
 /** The skill namespace this bundle owns. */
 export const PROVIDER = 'sf-salesforce-test-drive'
@@ -157,7 +157,7 @@ export function apply(ctx, rawConfig) {
   }
 
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['skills', 'commands', 'agentPresets', 'systemPrompt'], child => {
+    ctx.inject(['skills', 'commands', 'agentPresets', 'systemPrompt', 'shell', 'agents'], child => {
       if (typeof child.effect === 'function') child.effect(() => publish(child, source, config, warn, logger))
       else publish(child, source, config, warn, logger)
     })

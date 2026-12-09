@@ -31,6 +31,68 @@ test('the pilot resolves its lib inside its own package', () => {
   assert.ok(existsSync(join(root, 'salesforce-development', 'lib', 'skills.js')), 'pilot/lib/skills.js missing')
 })
 
+test('every bundle injects the services its hooks run on', () => {
+  // A Cordis service is invisible until `inject` names it. `ctx.shell` was read
+  // by `guards.js` and `lifecycle.js` while `inject` listed only the four
+  // publishing services, so every hook saw `undefined` and returned
+  // "no shell service" — the whole Hook surface, silently inert. The gate is
+  // on the declaration, not on a call site: one missing name disables them all.
+  const dirs = readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, 'index.js')))
+  assert.ok(dirs.length > 20, 'expected the generated bundles')
+  for (const entry of dirs) {
+    const index = readFileSync(join(root, entry.name, 'index.js'), 'utf8')
+    const declared = /export const inject = \[([^\]]*)\]/u.exec(index)
+    assert.ok(declared !== null, `${entry.name}: no inject declaration`)
+    const names = declared[1].split(',').map(part => part.trim().replace(/['"]/gu, '')).filter(Boolean)
+    for (const required of ['skills', 'commands', 'agentPresets', 'systemPrompt', 'shell', 'agents']) {
+      assert.ok(names.includes(required), `${entry.name}: inject is missing "${required}"`)
+    }
+    // The deferred publish re-declares the same list; it must not drift.
+    const deferred = /ctx\.inject\(\[([^\]]*)\]/u.exec(index)
+    if (deferred !== null) {
+      const inner = deferred[1].split(',').map(part => part.trim().replace(/['"]/gu, '')).filter(Boolean)
+      assert.deepEqual(inner, names, `${entry.name}: ctx.inject disagrees with inject`)
+    }
+  }
+})
+
+test('every ctx service a bundle reads is declared in inject', () => {
+  // Cordis does not answer `undefined` for an undeclared service: it throws
+  // `cannot get property "agents" without inject`, which fails the *whole row*
+  // at activation. `experience-lwc` did exactly that — its skills, commands and
+  // hooks were all dead, and the failure surfaced only as "never started".
+  // Reading the declaration is not enough; the readers must agree with it.
+  const services = new Set(['skills', 'commands', 'agentPresets', 'systemPrompt', 'shell', 'agents', 'tools', 'shellEnv', 'subprocess', 'llm', 'session'])
+  const files = ['index.js', 'lifecycle.js', 'guards.js', 'command.js', 'preset.js', 'paint.js']
+  const dirs = readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, 'index.js')))
+  for (const entry of dirs) {
+    const index = readFileSync(join(root, entry.name, 'index.js'), 'utf8')
+    const declared = /export const inject = \[([^\]]*)\]/u.exec(index)?.[1] ?? ''
+    const available = new Set(declared.split(',').map(part => part.trim().replace(/['"]/gu, '')).filter(Boolean))
+    for (const file of files) {
+      const path = join(root, entry.name, file)
+      if (!existsSync(path)) continue
+      const text = readFileSync(path, 'utf8')
+      // Only code counts: the guards' header explains why `ctx.tools.guard` is
+      // *not* used, and a reader that scans prose reports that explanation as
+      // a dependency.
+      const code = text
+        .replace(/\/\*[\s\S]*?\*\//gu, '')
+        .replace(/(^|[^:])\/\/.*$/gmu, '$1')
+      for (const match of code.matchAll(/\bctx\.([A-Za-z_$][\w$]*)/gu)) {
+        const key = match[1]
+        if (!services.has(key)) continue
+        assert.ok(
+          available.has(key),
+          `${entry.name}/${file}: reads ctx.${key}, which inject never declares — Cordis will fail this row`,
+        )
+      }
+    }
+  }
+})
+
 test('no bundle imports across its package boundary', () => {
   for (const slug of ['integration', 'salesforce-code-quality', 'salesforce-development']) {
     for (const file of ['index.js', 'guards.js', 'lifecycle.js', 'paint.js']) {

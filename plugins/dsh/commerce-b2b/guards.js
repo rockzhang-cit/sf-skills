@@ -26,14 +26,11 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 
-import { buildPayload, claudeToolName, hookArgv, parseDecision, pythonCommand } from './lib/hooks.js'
+import { INTERPRETERS, buildPayload, claudeToolName, hookArgv, parseDecision, pythonCommand } from './lib/hooks.js'
 import { conditionHolds, hookEnv, lifecycleSpecs, matcherAdmits } from './lib/lifecycle.js'
 
 /** A guard hook gets a shorter budget than a lifecycle hook: it is on the hot path. */
 export const GUARD_TIMEOUT_MS = 15_000
-
-/** Interpreters the upstream puts in front of a script: skip them to find it. */
-const INTERPRETERS = new Set(['py', 'python', 'python3', 'node', 'bash', 'sh', 'pwsh', 'powershell'])
 
 /**
  * The hook's argv as the guard should run it.
@@ -80,13 +77,13 @@ export function guardSpecs(hooks, source, warn = () => {}) {
     // The program is the first argument AFTER the interpreter, or the whole
     // argv when the hook is `"<root>"/scripts/sf-context detect`; the upstream
     // writes both, and `sf-context` names no extension, so it is easy to miss.
+    // `splitCommand` has already removed the shell quoting, so the path is
+    // ready for an existence check; stripping quotes again would corrupt a
+    // Windows path that legitimately ends in neither.
     const programIndex = INTERPRETERS.has(spec.argv[0]) ? 1 : 0
     const script = spec.argv[programIndex]
     if (script === undefined) continue
-    // `splitCommand` keeps the quotes a nested path was written with
-    // (`"<root>"/shared/hooks/scripts/guardrails.py`), so the path must be
-    // stripped of its own quotes before it can be checked on disk.
-    const stripped = script.replace(/^["']+|["']+$/gu, '')
+    const stripped = String(script).replace(/^["']+|["']+$/gu, '')
     const moduleFile = stripped.replace(/sf-context$/u, 'sf_context.py')
     const hasModule = moduleFile !== stripped && existsSync(moduleFile)
     const present = Boolean(moduleFile) && (hasModule || existsSync(moduleFile))

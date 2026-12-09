@@ -222,7 +222,7 @@ import { applyLifecycle } from './lifecycle.js'
 export const name = '${identity.pkg}'
 
 /** Services this plugin publishes into; all of them arrive after loading. */
-export const inject = ['skills', 'commands', 'agentPresets', 'systemPrompt']
+export const inject = ['skills', 'commands', 'agentPresets', 'systemPrompt', 'shell', 'agents']
 
 /** The skill namespace this bundle owns. */
 export const PROVIDER = '${identity.provider}'
@@ -355,7 +355,7 @@ export function apply(ctx, rawConfig) {
   }
 
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['skills', 'commands', 'agentPresets', 'systemPrompt'], child => {
+    ctx.inject(['skills', 'commands', 'agentPresets', 'systemPrompt', 'shell', 'agents'], child => {
       if (typeof child.effect === 'function') child.effect(() => publish(child, source, config, warn, logger))
       else publish(child, source, config, warn, logger)
     })
@@ -574,10 +574,24 @@ export function renderReadme(pluginDir, manifest, identity) {
  * @param bundleDir - the bundle directory to write into.
  */
 export function snapshotPlugin(pluginDir, bundleDir) {
-  const entries = ['.claude-plugin', '.mcp.json', 'skills', 'commands', 'agents', 'hooks', 'scripts', 'bin', 'vendor', 'references', 'prompts', 'catalog']
+  // `shared` is not optional: `agentforce-adlc` declares its PreToolUse and
+  // PostToolUse hooks as `"${CLAUDE_PLUGIN_ROOT}/shared/hooks/scripts/*.py"`,
+  // so a snapshot without it ships hook commands pointing at files that were
+  // never copied — and the guard silently allows every call it was meant to
+  // gate.
+  const entries = ['.claude-plugin', '.mcp.json', 'skills', 'commands', 'agents', 'hooks', 'shared', 'scripts', 'bin', 'vendor', 'references', 'prompts', 'catalog']
   for (const entry of entries) {
     const from = join(pluginDir, entry)
-    if (existsSync(from)) cpSync(from, join(bundleDir, 'plugin', entry), { recursive: true, force: true })
+    if (!existsSync(from)) continue
+    cpSync(from, join(bundleDir, 'plugin', entry), {
+      recursive: true,
+      force: true,
+      // A hook that has been run leaves a `__pycache__` beside it. `.gitignore`
+      // keeps that out of the repository but `npm pack` does not read it, so
+      // the class files would ship in the tarball: stale bytecode that pins a
+      // Python version, for a script the user already has.
+      filter: source => !/[\\/](?:__pycache__|\.pytest_cache)(?:[\\/]|$)/u.test(source),
+    })
   }
   const target = join(bundleDir, 'plugin')
   if (existsSync(target)) {

@@ -86,6 +86,11 @@ export function applyLifecycle(ctx, options) {
     config,
     root: source,
     cwd: agentCwd(agent),
+    // `ctx.shell` is the seam the host admits under its file sandbox. Without
+    // it `runHook` answered "no spawn available" with exitCode null, the caller
+    // read that as a quiet non-event, and every lifecycle hook in every bundle
+    // stayed silent — the whole surface, not one script.
+    shell: ctx.shell,
     logger,
   })
 
@@ -139,15 +144,22 @@ export function applyLifecycle(ctx, options) {
   if ((onTool.length > 0 || onToolFailure.length > 0) && typeof ctx.on === 'function') {
     // `tool/result` carries the call, not the tool name, so the names are
     // remembered from `tool/call` per session, keyed by call id.
+    //
+    // The payload is nested: a `SessionEvent` is `{ type, seq, time, data }`,
+    // and the tool's own fields live under `data`. Reading `event.callId` or
+    // `event.name` yields `undefined`, which made every call key on
+    // `undefined`, every tool name the empty string, and so every matcher miss
+    // — the hooks were mounted, the listener fired, and nothing ever ran.
     const calls = new Map()
     ctx.effect(() => ctx.on('session/event', (session, event) => {
       const sessionId = String(session?.id ?? '')
+      const data = event?.data ?? {}
       if (event?.type === 'tool/call') {
-        calls.set(event.callId, { name: event.name, args: event.arguments })
+        calls.set(data.callId, { name: data.name, args: data.arguments })
         return
       }
       if (event?.type !== 'tool/result') return
-      const call = calls.get(event.message?.callId ?? event.message?.toolCallId)
+      const call = calls.get(data.message?.callId ?? data.message?.toolCallId)
       if (call === undefined) return
       const toolName = claudeToolName(call.name)
       let input = {}
@@ -156,7 +168,7 @@ export function applyLifecycle(ctx, options) {
       } catch {
         input = {}
       }
-      const failed = event.message?.isError === true || event.error !== undefined
+      const failed = data.message?.isError === true || data.error !== undefined
       const list = failed ? onToolFailure : onTool
       if (list.length === 0) return
       const eligible = list.filter(spec => matcherAdmits(spec.matcher, toolName)
@@ -168,10 +180,17 @@ export function applyLifecycle(ctx, options) {
         sessionId,
         toolName,
         toolInput: input,
-        toolResult: event.message?.content,
-        error: event.error,
+        toolResult: data.message?.content,
+        error: data.error,
       })
-      void run(eligible, payload, agent).catch(error => {
+      void run(eligible, payload, agent).then(result => {
+        // Claude Code shows a PostToolUse hook's `output` to the model, which
+        // is the entire point of the SLDS validator: it answers a Write with
+        // the 165-point score so the next edit can act on it. Every other
+        // event here already delivered its texts; this one dropped them, so
+        // the score was computed and thrown away.
+        for (const text of result.texts) deliverContext(agent, text, logger)
+      }).catch(error => {
         warn(`tool hooks failed: ${error instanceof Error ? error.message : String(error)}`)
       })
     }))

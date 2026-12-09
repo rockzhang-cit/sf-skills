@@ -11,6 +11,7 @@
  */
 
 import { spawn } from 'node:child_process'
+import { dirname, join } from 'node:path'
 
 /** Default budget for one hook; covers a cold Python start on Windows. */
 export const HOOK_TIMEOUT_MS = 20_000
@@ -87,6 +88,11 @@ export function buildPayload(fields = {}) {
  * - top-level `decision: 'block'` with `reason`;
  * - `systemMessage` / `continue: false`, which a lifecycle hook may use to
  *   speak to the user.
+ *
+ * `output` is the advisory channel a `PostToolUse` hook uses to hand the model
+ * what it computed — `post-tool-validate.py` answers a Write with the 165-point
+ * SLDS score in exactly that field. It is not a decision, so it never blocks;
+ * it is returned as `message` so the caller can deliver it.
  * Unparsable stdout is not a decision: the hook said something the protocol
  * does not define, and inventing a meaning for it would be worse than ignoring
  * it.
@@ -114,6 +120,8 @@ export function parseDecision(stdout) {
   }
   if (typeof parsed.systemMessage === 'string' && parsed.systemMessage.trim() !== '') {
     decision.message = parsed.systemMessage.trim()
+  } else if (typeof parsed.output === 'string' && parsed.output.trim() !== '') {
+    decision.message = parsed.output.trim()
   }
   if (parsed.continue === false) decision.stop = true
   return decision
@@ -130,6 +138,15 @@ export function parseDecision(stdout) {
 export function pythonCommand(platform) {
   return platform === 'win32' ? ['py', '-3'] : ['python3']
 }
+
+/**
+ * Interpreters the upstream puts in front of a script.
+ *
+ * An upstream command is either `"<root>"/scripts/sf-context detect` (program
+ * first) or `python3 "<root>/x.py"` (interpreter first); both spellings appear
+ * in the shipped plugins, so a reader that assumes either one misses half.
+ */
+export const INTERPRETERS = Object.freeze(new Set(['py', 'python', 'python3', 'node', 'bash', 'sh', 'pwsh', 'powershell']))
 
 /**
  * The argv for one upstream hook command.
@@ -170,8 +187,24 @@ export function hookArgv(argv, platform) {
   // same gate in Node (`lib/deploy-gate-cli.js`, beside the other shared
   // modules), which calls the very `sf_shim.py` helpers the Bash version calls.
   if (/[\\/]plugin[\\/]scripts[\\/]sf-deploy-gate$/u.test(script)) {
-    const driver = script.replace(/[\\/]plugin[\\/]scripts[\\/]sf-deploy-gate$/u, '/lib/deploy-gate-cli.js')
+    // `script` is `<pkg>/plugin/scripts/sf-deploy-gate`; the bundle keeps
+    // `deploy-gate-cli.js` at the package root's `lib/`. Climbing three levels
+    // reaches that root, and `join` keeps the separator platform-native —
+    // a hard-coded `/lib/` left a mixed-separator path that `existsSync`
+    // accepts on Windows and rejects everywhere else.
+    const driver = join(dirname(dirname(dirname(script))), 'lib', 'deploy-gate-cli.js')
     return ['node', driver, ...rest]
+  }
+  // Upstream spells its Python hooks `python3 "<root>/x.py"`. On Windows that
+  // is the Microsoft Store stub, and spawning the `.py` directly fails outright
+  // — no file association exists, so `CreateProcess` rejects it. The platform
+  // launcher is the spelling that works, and it costs nothing when the upstream
+  // already wrote `python3`: the replacement drops it first.
+  if (/\.py$/iu.test(script)) {
+    return [...pythonCommand(platform), script, ...rest]
+  }
+  if (INTERPRETERS.has(script) && /\.py$/iu.test(String(rest[0] ?? ''))) {
+    return [...pythonCommand(platform), ...rest]
   }
   return [script, ...rest]
 }
