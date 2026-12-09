@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { discoverAgents, presetPlugins } from '../../lib/agents.js'
 import { mcpRows } from '../../lib/mcp.js'
 import { patchFile } from '../../lib/yaml.js'
-import { snapshotPlugin } from '../../tools/dsh-convert/generate.mjs'
+import { snapshotPlugin, pluginIdentity, readManifest } from '../../tools/dsh-convert/generate.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const bundleDir = resolve(here, '..', '..', 'salesforce-development')
@@ -47,6 +47,12 @@ export function mcpConfig(argv = []) {
 export function presetPatchRows(sourceDir, bundle = bundleDir, options = {}) {
   const agents = discoverAgents(join(sourceDir, 'agents'))
   const mcp = { ...mcpConfig(), ...(options.mcp ?? {}) }
+  // A preset row's `name` is resolved as a module id inside the installed
+  // profile, so it must be the published package name. The bare
+  // `dsh-sf-salesforce-development` this row used to carry matched no installed
+  // module, and the whole preset failed with
+  // "skill-provider (dsh-sf-salesforce-development): never started".
+  const identity = pluginIdentity(readManifest(sourceDir)?.manifest)
   // Every server that is not opt-in, so a preset session can reach the org.
   const mcpRowList = mcpRows(sourceDir, { headless_360_enabled: 'enabled' }, { warn: () => {} })
     .filter(row => !row.id.endsWith('-headless-360') || mcp.headless_360_enabled === 'enabled')
@@ -55,7 +61,7 @@ export function presetPatchRows(sourceDir, bundle = bundleDir, options = {}) {
     const { plugins, unmapped: missing } = presetPlugins(agent, {
       rows: [
         ...mcpRowList,
-        { id: 'skill-provider', name: 'dsh-sf-salesforce-development', config: mcp },
+        { id: 'skill-provider', name: identity.pkg, config: mcp },
       ],
     })
     for (const tool of missing) unmapped.push(`${agent.name}: ${tool}`)

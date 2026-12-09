@@ -33,8 +33,28 @@ import { applyPreToolUseGuards } from './guards.js'
 
 export const name = 'dsh-sf-salesforce-development'
 
-/** Only the skill registry is required; everything else degrades. */
-export const inject = ['skills']
+/**
+ * The published package name, which is what a Cordis row `name` must match.
+ *
+ * A preset row is mounted inside the profile that installed this bundle, so its
+ * `name` is resolved as a module id there: `dsh-sf-salesforce-development` names
+ * no installed module once the package ships under the `@rockzhang` scope, and
+ * every command row failed with "never started". Reading the field keeps the two
+ * spellings from drifting apart again.
+ */
+const PKG = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).name
+
+/**
+ * The services this bundle publishes through.
+ *
+ * A preset row mounts this module a second time as that one command's
+ * publisher, and Cordis refuses a service the row did not inject: with
+ * `skills` alone, every `command-*` row failed with
+ * `cannot get property "commands" without inject`. The list matches what the
+ * entry point actually touches, so a profile missing one of them degrades
+ * instead of going dark.
+ */
+export const inject = ['skills', 'commands', 'agentPresets', 'systemPrompt']
 
 /** Provider name reported on every skill this bundle publishes. */
 export const PROVIDER = 'sf-salesforce-development'
@@ -117,6 +137,20 @@ const CONFIG_ENUMS = Object.freeze({
 })
 
 /**
+ * A readable description for a command that arrived without one.
+ *
+ * The registry refuses an empty description, so a preset row that lost the
+ * upstream text still registers: the last segment names the command, and the
+ * prefix names the plugin that owns it.
+ * @param commandName - the namespaced command name, `<provider>-command-<name>`.
+ * @returns a human-readable fallback.
+ */
+function commandDisplayName(commandName) {
+  const tail = String(commandName).split('-command-').at(-1) ?? commandName
+  return `${UPSTREAM.split('/').at(-1)}: ${tail}`
+}
+
+/**
  * Resolve a raw config value to its effective value.
  * @param key - config key.
  * @param value - the user-supplied value, possibly undefined.
@@ -145,7 +179,21 @@ export function resolveConfig(value) {
     if (typeof raw.commandBody !== 'string' || typeof raw.commandName !== 'string') {
       throw new TypeError(`${name}: commandBody and commandName must both be strings when either is set`)
     }
-    config.command = Object.freeze({ name: raw.commandName, body: raw.commandBody })
+    if (raw.commandDescription !== undefined && typeof raw.commandDescription !== 'string') {
+      throw new TypeError(`${name}: commandDescription must be a string when set`)
+    }
+    if (raw.commandHint !== undefined && typeof raw.commandHint !== 'string') {
+      throw new TypeError(`${name}: commandHint must be a string when set`)
+    }
+    config.command = Object.freeze({
+      name: raw.commandName,
+      body: raw.commandBody,
+      // The command registry rejects an empty description, and a preset row is
+      // the only thing that carries the upstream one, so a missing value falls
+      // back to the namespaced name rather than to ''.
+      description: raw.commandDescription ?? commandDisplayName(raw.commandName),
+      ...raw.commandHint === undefined ? {} : { hint: raw.commandHint },
+    })
   }
   return config
 }
@@ -226,8 +274,8 @@ function publish(ctx, source, config) {
   if (config.command !== undefined) {
     const record = {
       name: config.command.name.replace(/:.*/u, ''),
-      description: '',
-      hint: '',
+      description: config.command.description,
+      hint: config.command.hint ?? '',
       manualOnly: false,
       tools: [],
       body: config.command.body,
@@ -264,7 +312,13 @@ function publish(ctx, source, config) {
   const registered = registerCommands(ctx, commands, submitPrompt, warn)
   if (registered > 0) logger?.info?.(`${name}: registered ${registered} slash commands`)
 
-  publishAgents(ctx, source, commands, warn, logger)
+  // The `preset-*` rows in this bundle's `cordis.patch.yml` name `./preset.js`,
+  // so the file is the evidence that the declared shape is in play. A checkout
+  // that has not generated the patch has no such file and takes the runtime
+  // fallback instead.
+  const declared = existsSync(new URL('./cordis.patch.yml', import.meta.url))
+    && /^\s*- id: preset-/mu.test(readFileSync(new URL('./cordis.patch.yml', import.meta.url), 'utf8'))
+  publishAgents(ctx, source, commands, warn, logger, declared)
 
   const hooks = readHooks(source, warn)
   if (hooks !== undefined) {
@@ -328,44 +382,56 @@ function readHooks(source, warn) {
  * DSH has no implicit agent selection, so the agent file becomes a preset the
  * user picks for a session (`agentPresets.register`). Two shapes are possible:
  *
- * - `@deepseek-ai/dsh-agent-preset` as a host row: DSH mounts the preset once,
- *   shares it between sessions, and opens it to an `isolate` sharing check. A
- *   preset this bundle declares would have to carry every tool row, skill row
- *   and command row the agent needs inside that isolated subtree.
+ * - declared in `cordis.patch.yml` (`preset-*` rows naming `./preset.js`): the
+ *   row mounts the preset inside an isolated subtree, so the agent's tool
+ *   allow-list is enforced row by row. This is the shape every bundle ships.
  * - a plain `ctx.agentPresets.register(...)` call: no isolated subtree, but the
  *   agent's tool allow-list cannot be enforced row by row.
  *
- * The bundle takes the first when the version supports a standalone module and
- * falls back to the second. The persona body is published as a system-prompt
- * section in both cases only if neither service exists, so the agent's
- * skills-first discipline is never silently lost.
+ * Only one shape may run. `presetDefinition` prefixes its id with the provider,
+ * so a runtime registration does not collide with the declared row and the
+ * registry accepts both: the profile then listed `salesforce-dev` twice, once
+ * per shape. The declared row wins because it carries the tool and MCP rows, so
+ * a runtime preset is registered only when no `preset-*` row names this bundle.
  * @param ctx - the plugin's Cordis context.
  * @param source - absolute upstream plugin directory.
  * @param commands - records handed to each preset as command rows.
+ * @param declared - whether `cordis.patch.yml` already declares this agent.
  */
-function publishAgents(ctx, source, commands, warn, logger) {
+function publishAgents(ctx, source, commands, warn, logger, declared) {
   const agents = discoverAgents(join(source, 'agents'), file => warn(`skipped agent "${file}"`))
   if (agents.length === 0) {
     warn(`no agents found under ${join(source, 'agents')}`)
     return
   }
-  const rows = commandPresetRows(PROVIDER, commands, { module: name, sourceDir: source })
+  if (declared) {
+    logger?.info?.(`${name}: agent preset declared in cordis.patch.yml; no runtime registration`)
+    return
+  }
+  const rows = commandPresetRows(PROVIDER, commands, { module: PKG, sourceDir: source })
   const warnings = []
   for (const agent of agents) {
     const definition = presetDefinition(agent, { pluginRows: rows, prefix: PROVIDER })
     let registered = false
     const registerPreset = () => {
-      try {
-        const pending = ctx.agentPresets.register(definition)
-        registered = true
-        // The registry's disposer is asynchronous; a Cordis effect may return
-        // it and cordis awaits the result when the row unloads.
-        return typeof pending?.catch === 'function' ? pending : undefined
-      } catch (error) {
-        if (error instanceof TypeError) throw error
-        warnings.push(`could not register agent preset "${definition.id}": ${error.message}`)
-        return undefined
-      }
+      // `register` is async, so a duplicate id rejects instead of throwing: the
+      // rejection has to be awaited here or the diagnostic is lost.
+      const pending = Promise.resolve(ctx.agentPresets.register(definition)).then(
+        disposer => {
+          registered = true
+          // The registry's disposer is asynchronous; a Cordis effect may return
+          // it and cordis awaits the result when the row unloads.
+          return disposer
+        },
+        error => {
+          if (error instanceof TypeError) throw error
+          warnings.push(`could not register agent preset "${definition.id}": ${error.message}`)
+          return undefined
+        },
+      )
+      if (typeof ctx.effect === 'function') return pending
+      pending.catch(error => warn(String(error)))
+      return undefined
     }
     if (typeof ctx.agentPresets?.register === 'function') {
       try {

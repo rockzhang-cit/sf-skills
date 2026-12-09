@@ -1,6 +1,6 @@
 {
   "name": "@rockzhang/dsh-sf-agentforce-adlc",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": false,
   "description": "Agentforce Agent Development Life Cycle — author, discover, scaffold, deploy, test, secure, and optimize .agent files",
   "type": "module",

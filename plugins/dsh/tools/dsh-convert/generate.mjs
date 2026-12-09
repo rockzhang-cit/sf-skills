@@ -49,8 +49,13 @@ export const COMMAND_NAME = /^[a-z][a-z0-9_-]*$/u
  * another vintage would fail on exactly this kind of skew, and the release
  * workflow publishes all 22 from a single `dsh-vX.Y.Z`. The tag is the single
  * source of truth, so this value only matters before the first release.
+ *
+ * A re-run of this generator rewrites every `package.json` from this constant,
+ * so it is also the worktree's only version: bump it here and re-run, never
+ * hand-edit one bundle's version, or the next `node
+ * dsh/tools/dsh-convert/generate.mjs` puts the family back in disagreement.
  */
-export const BUNDLE_VERSION = '0.1.0'
+export const BUNDLE_VERSION = '0.1.2'
 
 /**
  * Registry names for a bundle's commands.
@@ -558,6 +563,13 @@ export function renderReadme(pluginDir, manifest, identity) {
  * Upstream resources are read through `${CLAUDE_PLUGIN_ROOT}`, which the bundle
  * resolves to this snapshot. Shipping them keeps the tarball self-contained:
  * `plugins/builder` does not exist next to an installed package.
+ *
+ * The snapshot also gets its own `package.json`. Every bundle declares
+ * `"type": "module"` for its own entry point, and `plugin/` inherits that, so
+ * Node loaded the upstream CommonJS programs (the bundled MCP proxy and LSP
+ * host use `require`) as ES modules and they died on start with
+ * `ReferenceError: require is not defined in ES module scope`. A package.json
+ * in `plugin/` makes it a package boundary with its own type.
  * @param pluginDir - the upstream plugin directory.
  * @param bundleDir - the bundle directory to write into.
  */
@@ -567,7 +579,24 @@ export function snapshotPlugin(pluginDir, bundleDir) {
     const from = join(pluginDir, entry)
     if (existsSync(from)) cpSync(from, join(bundleDir, 'plugin', entry), { recursive: true, force: true })
   }
+  const target = join(bundleDir, 'plugin')
+  if (existsSync(target)) {
+    writeFileSync(join(target, 'package.json'), `${JSON.stringify(PLUGIN_PACKAGE, null, 2)}\n`)
+  }
 }
+
+/**
+ * The marker that keeps `plugin/` on CommonJS.
+ *
+ * Its `description` is deliberately not a plugin name: nothing should mistake
+ * this boundary marker for an installable package.
+ */
+export const PLUGIN_PACKAGE = Object.freeze({
+  name: 'dsh-sf-plugin-resources',
+  private: true,
+  type: 'commonjs',
+  description: 'Marks the bundled upstream tree as CommonJS; the bundle entry point stays ESM.',
+})
 
 /**
  * Write one converted bundle.

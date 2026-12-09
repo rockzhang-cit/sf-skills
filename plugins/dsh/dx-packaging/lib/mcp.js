@@ -70,6 +70,13 @@ export function serverRowId(provider, server) {
 
 /**
  * Turn one `.mcp.json` server into an MCP client row.
+ *
+ * `config.serverName` is required by `@deepseek-ai/dsh-mcp-client` and is a
+ * different thing from the row `id`: the id is the profile-wide unique row
+ * key, while `serverName` is the server's own name, which the client reports
+ * in tool names and logs. The row carried no `serverName`, so every converted
+ * preset failed to load with "invalid config: ... expected { transport?,
+ * serverName: string, ... }". It keeps the `.mcp.json` spelling unmodified.
  * @param server - the server name.
  * @param declaration - its `.mcp.json` object.
  * @param options - `{ provider, root, config, warn }`.
@@ -104,7 +111,7 @@ export function mcpRow(server, declaration, options) {
   return {
     id: rowId,
     name: '@deepseek-ai/dsh-mcp-client',
-    config: { transport: STDIO, command, args, env },
+    config: { transport: STDIO, serverName: server, command, args, env },
   }
 }
 

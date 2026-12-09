@@ -1,6 +1,6 @@
 {
   "name": "@rockzhang/dsh-sf-salesforce-test-drive",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": false,
   "description": "Take a Salesforce capability for a test drive — pick a curated end-to-end build from a menu (e.g. a Service help agent delivered as a website chat widget) and watch it run start to finish. A guided, rehearsable demo and learning engine that checks readiness, helps you connect or provision an org, then choreographs the salesforce-development skills to build the real thing.",
   "type": "module",

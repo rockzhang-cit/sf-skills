@@ -1,6 +1,6 @@
 {
   "name": "@rockzhang/dsh-sf-salesforce-development",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": false,
   "description": "Salesforce Development for DeepSeek Harness — metadata, Apex, deploy/retrieve, security and reporting skills from forcedotcom/sf-skills, with their slash commands, agent preset, safety hooks and MCP servers.",
   "type": "module",

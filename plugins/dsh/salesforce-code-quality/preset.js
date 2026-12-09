@@ -15,11 +15,270 @@
  * @module dsh-sf-salesforce-development-preset
  */
 
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { zstdDecompressSync } from 'node:zlib'
+
 /** The preset registry this row contributes to. */
 export const inject = ['agentPresets']
 
+/**
+ * Where the bundled upstream tree sits, resolved from this module.
+ *
+ * Generated rows keep `${CLAUDE_PLUGIN_ROOT}` in their MCP arguments so the
+ * patch stays machine-independent, and `@deepseek-ai/dsh-mcp-client` expands
+ * only `${credential:…}`: every MCP server failed with "server is
+ * disconnected" because `node` was handed the placeholder as a literal path.
+ * This module is what runs inside the installed package, so it is the one place
+ * that can turn the placeholder into the real directory.
+ */
+const PLUGIN_ROOT = fileURLToPath(new URL('./plugin', import.meta.url))
+
+/** Set this to point the Salesforce MCP servers at one project explicitly. */
+const PROJECT_ENV = 'SF_SFDX_PROJECT_ROOT'
+
+/** The file that marks a Salesforce DX project root. */
+const PROJECT_MARKER = 'sfdx-project.json'
+
+/** How far up from a starting directory the probe looks before giving up. */
+const PROBE_DEPTH = 8
+
+/** Where DSH keeps one directory per workspace, each holding its sessions. */
+const SESSIONS_DIR = join(homedir(), '.dsh', 'sessions')
+
+/** The first line of a session log names the directory that session ran in. */
+const SESSION_FILE = join('session.v4.jsonl.zstd')
+
+/**
+ * Find the Salesforce DX project the MCP servers should treat as their root.
+ *
+ * `@deepseek-ai/dsh-mcp-client` passes a row's `cwd` straight to spawn and
+ * defaults to `''`, so every server inherited the profile directory, found no
+ * `sfdx-project.json`, and reported `source: "cwd"` with zero package
+ * directories — Apex diagnostics answered `no_apex_workspace` and an
+ * argument-less SOQL extract found no files. The path cannot be written into
+ * `cordis.patch.yml`, because the patch ships with the package and one profile
+ * serves every project, so it is resolved here instead, in this order:
+ *
+ * 1. `SF_SFDX_PROJECT_ROOT`, for anyone who wants one answer pinned;
+ * 2. this process's directory and its parents, which is right when DSH was
+ *    started inside the project;
+ * 3. the directory of the most recent DSH session that was itself a DX project,
+ *    which is what makes it work when DSH was started somewhere else entirely.
+ *
+ * Step 3 reads the `cwd` field off a session log rather than parsing the
+ * workspace directory name: that name replaces both separators and any `-`
+ * already in the path with `-`, so `.../dsh-workspaces/sf-skills` would decode
+ * to `.../dsh/workspaces/sf/skills`. The log records the path verbatim.
+ * @returns the absolute project root, or undefined when none is found.
+ */
+function projectRoot() {
+  const declared = process.env[PROJECT_ENV]
+  if (typeof declared === 'string' && declared !== '') return resolve(declared)
+  return probeUpward(process.cwd()) ?? recentSessionProject()
+}
+
+/**
+ * Walk a directory and its parents looking for the project marker.
+ * @param start - the directory to start from.
+ * @returns the directory holding the marker, or undefined.
+ */
+function probeUpward(start) {
+  let current = start
+  for (let depth = 0; depth < PROBE_DEPTH; depth += 1) {
+    if (existsSync(join(current, PROJECT_MARKER))) return current
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+  return undefined
+}
+
+/**
+ * The DX project of the session that is asking.
+ *
+ * DSH sets `DSH_SESSION_ID` for a session's own processes, so the calling
+ * session's project is found exactly — no guessing.
+ *
+ * There is deliberately no "most recent session" fallback. The preset is
+ * activated when the profile loads, which is before any session exists, so
+ * `DSH_SESSION_ID` is unset exactly there and a fallback would always decide on
+ * that first activation — filing an answer under whichever project happened to
+ * be touched last. Injecting a wrong root is worse than injecting none: the LSP
+ * servers answer `source: "sfdx-project"` and report another project's
+ * diagnostics with no sign that they are doing so. None means the warning fires
+ * and the servers say `no_apex_workspace`, which a user can act on.
+ * @returns the project directory, or undefined when the asking session is unknown.
+ */
+function recentSessionProject() {
+  const current = process.env.DSH_SESSION_ID
+  if (typeof current !== 'string' || current === '') return undefined
+  const mine = sessionLogs().find(entry => entry.id === current)
+  return mine === undefined ? undefined : markerRoot(sessionCwd(mine.file))
+}
+
+/**
+ * The marker root above one recorded directory.
+ * @param cwd - a session's directory, or undefined.
+ * @returns the DX project containing it, or undefined.
+ */
+function markerRoot(cwd) {
+  return cwd === undefined ? undefined : probeUpward(cwd)
+}
+
+/**
+ * Every session log DSH has written, most recent first.
+ * @returns `[{ id, file, mtime }]`.
+ */
+function sessionLogs() {
+  const found = []
+  let workspaces
+  try {
+    workspaces = readdirSync(SESSIONS_DIR, { withFileTypes: true })
+  } catch {
+    return found
+  }
+  for (const workspace of workspaces) {
+    if (!workspace.isDirectory()) continue
+    const workspaceDir = join(SESSIONS_DIR, workspace.name)
+    let sessions
+    try {
+      sessions = readdirSync(workspaceDir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const session of sessions) {
+      if (!session.isDirectory()) continue
+      const file = join(workspaceDir, session.name, SESSION_FILE)
+      try {
+        found.push({ id: session.name, file, mtime: statSync(file).mtimeMs })
+      } catch {
+        // No log for this session; it never started.
+      }
+    }
+  }
+  return found.sort((left, right) => right.mtime - left.mtime)
+}
+
+/**
+ * The `cwd` recorded at the head of one session log.
+ * @param file - the session's log.
+ * @returns the directory, or undefined when the log will not read.
+ */
+function sessionCwd(file) {
+  let head
+  try {
+    const raw = zstdDecompressSync(readFileSync(file))
+    // Only the header record is needed, and a session log holds megabytes of
+    // conversation after it: stop at the first newline.
+    const end = raw.indexOf(0x0a)
+    head = raw.subarray(0, end === -1 ? Math.min(raw.length, 4096) : end).toString('utf8')
+  } catch {
+    return undefined
+  }
+  try {
+    const record = JSON.parse(head)
+    return typeof record?.cwd === 'string' && record.cwd !== '' ? record.cwd : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Expand the placeholders DSH's MCP client leaves alone.
+ * @param value - one configuration value.
+ * @returns the value with `${CLAUDE_PLUGIN_ROOT}` pointing at the bundle.
+ */
+function expand(value) {
+  return typeof value === 'string' ? value.replaceAll('${CLAUDE_PLUGIN_ROOT}', PLUGIN_ROOT) : value
+}
+
+/**
+ * Expand every MCP row's `command`, `args`, `env` and `cwd`.
+ *
+ * A row without a `cwd` has the resolved project root added, so the Salesforce
+ * servers start inside the DX project instead of the profile directory.
+ * @param plugins - the preset's plugin list.
+ * @returns the same list with placeholders resolved.
+ */
+function expandPlugins(plugins) {
+  const root = projectRoot()
+  const carriesMcp = plugins.some(entry => String(entry?.name ?? '').includes('dsh-mcp-client'))
+  // Say it rather than degrade quietly: without a root the Salesforce servers
+  // start in the profile directory, Apex diagnostics answer `no_apex_workspace`,
+  // and nothing in the UI explains why. This is the D5 failure mode the test
+  // report called out, and it costs one line.
+  if (root === undefined && carriesMcp) {
+    process.emitWarning(
+      `the Salesforce MCP servers are starting without a project root: ${PROJECT_ENV} is unset, no ${PROJECT_MARKER} was found above ${process.cwd()}, and no DSH session identity was available to resolve the asking project. Apex diagnostics will answer no_apex_workspace and project-wide scans will find nothing. Set ${PROJECT_ENV} to the project path and restart DSH.`,
+      { code: 'SF_PROJECT_ROOT_UNRESOLVED' },
+    )
+  }
+  // Record what this activation decided. The MCP servers only ever see a `cwd`
+  // carried in their row config, so when Apex diagnostics name the wrong project
+  // there are exactly two possibilities — this bundle injected nothing, or the
+  // client ignored what it injected — and this line is what tells them apart.
+  if (carriesMcp) noteResolution(root)
+  return plugins.map(entry => {
+    const config = entry?.config
+    if (config === null || typeof config !== 'object' || Array.isArray(config)) return entry
+    const next = { ...config }
+    if (typeof next.command === 'string') next.command = expand(next.command)
+    if (Array.isArray(next.args)) next.args = next.args.map(expand)
+    if (typeof next.cwd === 'string' && next.cwd !== '') next.cwd = expand(next.cwd)
+    // Only the MCP client rows take a `cwd` the Salesforce servers need; other
+    // rows would reject the key.
+    else if (String(entry?.name ?? '').includes('dsh-mcp-client') && root !== undefined) next.cwd = root
+    if (next.env !== null && typeof next.env === 'object' && !Array.isArray(next.env)) {
+      next.env = Object.fromEntries(Object.entries(next.env).map(([key, value]) => [key, expand(value)]))
+    }
+    return { ...entry, config: next }
+  })
+}
+
 /** Plugin name reported in diagnostics. */
 const OWNER = 'dsh-sf-salesforce-development-preset'
+
+/**
+ * Report the project root one activation resolved, once per process.
+ *
+ * Written to `~/.dsh/logs/` beside DSH's own logs rather than stderr, because
+ * the answer is wanted after the fact: a user reports the wrong project days
+ * later and this file still says which root the preset injected and from where.
+ * @param root - the resolved project root, or undefined.
+ */
+function noteResolution(root) {
+  if (noted) return
+  noted = true
+  const line = `${new Date().toISOString()} ${OWNER}: projectRoot=${root ?? '(unresolved)'} source=${describeSource()} session=${process.env.DSH_SESSION_ID ?? '(none)'}\n`
+  try {
+    mkdirSync(join(homedir(), '.dsh', 'logs'), { recursive: true })
+    appendFileSync(join(homedir(), '.dsh', 'logs', 'sf-preset.log'), line)
+  } catch {
+    // A log that cannot be written must not break activation.
+  }
+}
+
+/** Whether the decision has already been recorded in this process. */
+let noted = false
+
+/**
+ * Which step of {@link projectRoot} produced the answer.
+ * @returns a short description for the log.
+ */
+function describeSource() {
+  if (typeof process.env[PROJECT_ENV] === 'string' && process.env[PROJECT_ENV] !== '') return `env:${PROJECT_ENV}`
+  let current = process.cwd()
+  for (let depth = 0; depth < PROBE_DEPTH; depth += 1) {
+    if (existsSync(join(current, PROJECT_MARKER))) return `probe-from:${process.cwd()}`
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+  return `session:${process.env.DSH_SESSION_ID ?? 'none'}`
+}
 
 /** Preset config: the definition fields `PresetDefinition` accepts. */
 export function Config(value) {
@@ -33,7 +292,7 @@ export function Config(value) {
     ...typeof raw.name === 'string' ? { name: raw.name } : {},
     ...typeof raw.description === 'string' ? { description: raw.description } : {},
     ...typeof raw.order === 'number' ? { order: raw.order } : {},
-    plugins: raw.plugins,
+    plugins: expandPlugins(raw.plugins),
   }
 }
 

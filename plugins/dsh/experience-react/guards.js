@@ -24,7 +24,7 @@
  * @module ./guards
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 
 import { buildPayload, claudeToolName, hookArgv, parseDecision, pythonCommand } from './lib/hooks.js'
 import { conditionHolds, hookEnv, lifecycleSpecs, matcherAdmits } from './lib/lifecycle.js'
@@ -94,9 +94,42 @@ export function guardSpecs(hooks, source, warn = () => {}) {
       warn(`guard skipped: "${spec.command}" has no runnable program`)
       continue
     }
+    // A Bash shim with no Python or Node module behind it cannot run on a host
+    // without Bash, and the failure is silent: the spawn returns empty stdout,
+    // `parseDecision` reads that as "no decision", and the guarded action is
+    // allowed. `bin/sf-deploy-gate` blocks production deploys and metadata
+    // deletes, so losing it must be said out loud rather than inferred from a
+    // log line nobody reads.
+    if (/\.(?:sh|bash)?$/u.test(stripped) && !hasModule && !moduleFile.endsWith('.js') && shimNeedsBash(stripped)) {
+      warn(`guard "${gateName(stripped)}" is a Bash script with no Python module behind it; it cannot run on this host and the gate is NOT active`)
+    }
     usable.push({ ...spec, shellModule: hasModule ? moduleFile : undefined })
   }
   return usable
+}
+
+/** The last path segment, for a message a user can match against the docs. */
+function gateName(script) {
+  return String(script).replace(/\\/gu, '/').split('/').at(-1) ?? String(script)
+}
+
+/**
+ * Whether a guard script is a Bash shim this host cannot execute.
+ *
+ * A `.py`/`.js`/`.mjs` program is run by its interpreter and needs no Bash. Any
+ * other extensionless script is treated as the shim it is upstream: the plugin
+ * ships `#!/bin/bash` programs and no Windows equivalent.
+ * @param script - the guard's program path.
+ * @returns true when the program is a Bash script.
+ */
+function shimNeedsBash(script) {
+  if (/\.(?:py|js|mjs|cjs|exe|cmd|bat)$/u.test(script)) return false
+  try {
+    const firstLine = readFileSync(script, 'utf8').split('\n', 1)[0]
+    return firstLine.startsWith('#!') && /bash/u.test(firstLine)
+  } catch {
+    return false
+  }
 }
 
 /**

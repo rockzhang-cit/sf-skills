@@ -1,0 +1,6 @@
+{
+  "name": "dsh-sf-plugin-resources",
+  "private": true,
+  "type": "commonjs",
+  "description": "Marks the bundled upstream tree as CommonJS; the bundle entry point stays ESM."
+}

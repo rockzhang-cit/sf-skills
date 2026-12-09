@@ -139,6 +139,15 @@ export function pythonCommand(platform) {
  * merely resolves its own directory and `exec python3 sf_context.py "$@"`, so on
  * a host without Bash the port runs the Python module directly — same script,
  * same arguments. Anything else (`.js`, `.exe`, `.cmd`) runs as written.
+ *
+ * `bin/lsp-precheck` is the same situation with a Node payload: a Bash shim
+ * that gates on the command it sees, then pipes the payload to
+ * `lsp-precheck.bundled.js`. Its self-gate is redundant here — {@link
+ * conditionHolds} already filters on the upstream `if:`, and the guard sets a
+ * `cwd` before running the hook — so the Node entry point runs directly. Without
+ * this the shim needs a Bash the Windows host does not have, and the Apex
+ * pre-deploy diagnostics silently never ran. The shim fails open, so nothing was
+ * blocked: the check just did not happen.
  * @param argv - the expanded command line, split into tokens.
  * @param platform - `process.platform`.
  * @returns argv for `spawn`.
@@ -150,6 +159,19 @@ export function hookArgv(argv, platform) {
   if (/[\\/]sf-context$/u.test(script)) {
     const moduleFile = script.replace(/sf-context$/u, 'sf_context.py')
     return [...pythonCommand(platform), moduleFile, ...rest]
+  }
+  if (/[\\/]lsp-precheck$/u.test(script)) {
+    const moduleFile = script.replace(/lsp-precheck$/u, 'lsp-precheck.bundled.js')
+    return ['node', moduleFile, ...rest]
+  }
+  // `sf-deploy-gate` is not a thin shim: 700 lines of Bash hold the gate's
+  // control flow, and the failure without Bash is silent — empty stdout reads
+  // as "no decision", so a production deploy is allowed. The bundle ships the
+  // same gate in Node (`lib/deploy-gate-cli.js`, beside the other shared
+  // modules), which calls the very `sf_shim.py` helpers the Bash version calls.
+  if (/[\\/]plugin[\\/]scripts[\\/]sf-deploy-gate$/u.test(script)) {
+    const driver = script.replace(/[\\/]plugin[\\/]scripts[\\/]sf-deploy-gate$/u, '/lib/deploy-gate-cli.js')
+    return ['node', driver, ...rest]
   }
   return [script, ...rest]
 }

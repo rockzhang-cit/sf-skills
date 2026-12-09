@@ -173,6 +173,27 @@ export function toolRowConfigs(tools) {
 }
 
 /**
+ * Plan-mode guidance for a converted preset.
+ *
+ * `@deepseek-ai/dsh-plan-mode` validates its config with `resolveConfig`, which
+ * accepts exactly `{ section }` and rejects a missing or blank string — the row
+ * below carried no config at all, so every converted preset failed to load with
+ * "PlanModeConfig needs a non-empty `section`". The text is the one the model
+ * reads while plan mode is active, so it keeps the shipped `standard` preset's
+ * rules: explore before proposing, plan rather than execute, and present the
+ * plan through `exit_plan_mode` instead of asking in prose.
+ */
+const PLAN_SECTION = `You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement approves nothing and does not end plan mode: fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer.
+
+Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again.`
+
+/**
  * The preset composition for one agent.
  *
  * Mirrors the shipped `standard` preset: the agent prompt as persona, planning,
@@ -193,7 +214,7 @@ export function presetPlugins(agent, options = {}) {
       name: 'cordis:group',
       group: true,
       isolate: { planMode: true },
-      config: [{ id: 'plan-mode', name: '@deepseek-ai/dsh-plan-mode' }],
+      config: [{ id: 'plan-mode', name: '@deepseek-ai/dsh-plan-mode', config: { section: PLAN_SECTION } }],
     },
     {
       id: 'compaction',
@@ -311,6 +332,11 @@ export function personaSection(agent, provider = 'agent') {
  * mount inside the registry's realm and a URL there resolves only on the host
  * that produced it. The instance carries the upstream directory, so it
  * publishes the same commands from the same source.
+ *
+ * The row carries the command's description and hint as well as its body:
+ * DSH's command registry rejects an entry whose description is empty, so
+ * passing only the body left every row failing with
+ * `description must not be empty`.
  * @param provider - provider/prefix used for the rows.
  * @param commands - records from `discoverCommands`.
  * @param options - `{ module, sourceDir }`: the bundle module name and the
@@ -324,6 +350,11 @@ export function commandPresetRows(provider, commands, options = {}) {
     name: options.module,
     // A preset row's `name` is the bundle module; the module's Config turns
     // this instance into a command-only publisher of one upstream body.
-    config: { commandBody: record.body, commandName: `${provider}-command-${record.name}` },
+    config: {
+      commandBody: record.body,
+      commandName: `${provider}-command-${record.name}`,
+      commandDescription: record.description,
+      ...record.hint === '' ? {} : { commandHint: record.hint },
+    },
   }))
 }
