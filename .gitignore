@@ -259,3 +259,11 @@ validation_results.json
 !plugins/dsh/**/plugin/bin/**
 !plugins/dsh/**/plugin/vendor/
 !plugins/dsh/**/plugin/vendor/**
+
+# Working notes, not repository content: session logs, test reports, and drafts
+# written while converting the plugins. They describe how the work went, not
+# how the code behaves, and they go stale the moment the next round starts.
+.superpowers/
+dev/
+*-test-report.md
+dsh-mcp-session-cwd-discussion.md
