@@ -1,6 +1,6 @@
 {
   "name": "@rockzhang/dsh-sf-consumer-goods",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": false,
   "description": "Set up Consumer Goods Cloud TPM liability accruals and its summary Lightning component, Trade Promotion Effectiveness (TPE) data kits and dashboards, promotion-measure export to Data Cloud, optional custom KPI measures, and supported Consumer Goods sync configuration and assignments.",
   "type": "module",

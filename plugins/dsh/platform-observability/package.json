@@ -1,6 +1,6 @@
 {
   "name": "@rockzhang/dsh-sf-platform-observability",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": false,
   "description": "Configure Salesforce tracing metadata: generate EventSettings that turn TraceSpanEvent publishing on or off, and generate AgentforcePlatformTracingSettings that forward execution spans into the required Data Cloud ingestion pipeline. Use for API 68 tracing preferences and the two singleton metadata types that control span publication and ingestion.",
   "type": "module",

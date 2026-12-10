@@ -1,6 +1,6 @@
 {
   "name": "@rockzhang/dsh-sf-education-cloud",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": false,
   "description": "Salesforce education setup: academic years, semester terms, sessions and registration windows; course migration into LearningCourse; multi-campus institutional hierarchies and BusinessProfile records; admissions FAQs, campus tours and prospective-student enrollment using the packaged StudentRecruitmentAgent.",
   "type": "module",
