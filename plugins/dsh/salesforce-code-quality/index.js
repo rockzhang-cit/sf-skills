@@ -128,16 +128,25 @@ function commandNamesOf(records) {
  * @param text - the rendered prompt.
  */
 export function submitPrompt(agent, text) {
-  const inbox = agent?.inbox
-  if (typeof inbox?.followup === 'function') {
-    inbox.followup({ id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
+  // The delivery methods live on the agent itself, not on an `agent.inbox`:
+  // `dsh-agent-loop`'s driver exposes `followup` (queue a new turn), `steer`
+  // (next step) and `inject` (next step, no wake). Reaching through
+  // `agent.inbox` found nothing, so every command threw. `followup` is the
+  // right one here: a slash command asks for a completed turn, and it wakes
+  // the driver, which `inject` deliberately does not.
+  if (typeof agent?.followup === 'function') {
+    agent.followup({ id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
     return
   }
-  if (typeof inbox?.steer === 'function') {
-    inbox.steer({ id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
+  if (typeof agent?.steer === 'function') {
+    agent.steer({ id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
     return
   }
-  throw new Error(`${name}: the invoking agent exposes no inbox to receive this command`)
+  if (typeof agent?.inject === 'function') {
+    agent.inject({ id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
+    return
+  }
+  throw new Error(`${name}: the invoking agent cannot receive a queued turn`)
 }
 
 

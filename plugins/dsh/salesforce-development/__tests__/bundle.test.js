@@ -100,7 +100,7 @@ test('Config mirrors the upstream userConfig enums', () => {
   assert.equal(Config['~standard'].validate({ ui_mode: 'nope' }).issues[0].message.includes('ui_mode'), true)
 })
 
-test('apply publishes skills, slash commands, a preset and the PreToolUse policy', () => {
+test('apply publishes skills, slash commands and the PreToolUse policy', () => {
   const { ctx, seen } = host()
   apply(ctx, {})
   assert.equal(seen.skills.length, 1)
@@ -110,14 +110,10 @@ test('apply publishes skills, slash commands, a preset and the PreToolUse policy
     'project', 'reset-source-tracking', 'set-default', 'setup', 'status', 'telemetry', 'welcome',
   ])
   assert.equal(seen.sections.length, 0)
-  assert.equal(seen.presets.length, 1)
-  assert.equal(seen.presets[0].id, 'sf-salesforce-development-salesforce-dev')
-  assert.equal(seen.presets[0].name, 'salesforce-dev')
-  const commandRows = seen.presets[0].plugins.filter(row => row.id.startsWith('command-'))
-  assert.equal(commandRows.length, 14)
-  assert.ok(commandRows.every(row => row.name === 'dsh-sf-salesforce-development'))
-  assert.equal(commandRows[0].config.commandName, 'sf-salesforce-development-command-discover')
-  assert.match(commandRows[0].config.commandBody, /\S/u)
+  // This bundle ships `preset-*` rows in `cordis.patch.yml`, so the preset is
+  // mounted by the loader and `apply` must NOT register a second copy — that
+  // duplicate is what once listed `salesforce-dev` twice in the profile.
+  assert.equal(seen.presets.length, 0, 'a declared preset must not also be registered at runtime')
   // The hooks are mounted, not warned about.
   assert.ok(seen.listeners.has('tools/pre-execute'), 'PreToolUse hooks should land on tools/pre-execute')
   assert.equal(seen.warnings.length, 0, `unexpected warnings: ${seen.warnings.join(' | ')}`)
@@ -134,14 +130,15 @@ test('a preset command row registers only its own command', () => {
   assert.deepEqual(names, ['sf-salesforce-development-command-discover'])
 })
 
-test('apply falls back to a persona section when agentPresets is missing', () => {
+test('a missing agentPresets does not warn while the patch declares the preset', () => {
+  // The fallback path (persona section + "agentPresets unavailable") only runs
+  // when nothing declares the preset. With `preset-*` rows in place the loader
+  // owns it, so an absent service is not a degradation and must stay quiet —
+  // warning here would report a problem the profile does not have.
   const { ctx, seen } = host({ missing: ['agentPresets'] })
   apply(ctx, {})
-  assert.equal(seen.sections.length, 1)
-  assert.equal(seen.sections[0].name, 'sf-salesforce-development:persona:salesforce-dev')
-  assert.match(seen.sections[0].text, /Capability Resolution Hierarchy/u)
-  assert.equal(seen.warnings.length, 1)
-  assert.match(seen.warnings[0], /agentPresets unavailable/u)
+  assert.equal(seen.presets.length, 0)
+  assert.equal(seen.warnings.length, 0, `unexpected warnings: ${seen.warnings.join(' | ')}`)
 })
 
 test('apply degrades to skills only when ctx.commands is missing', () => {
@@ -149,9 +146,8 @@ test('apply degrades to skills only when ctx.commands is missing', () => {
   apply(ctx, {})
   assert.equal(seen.commands.length, 0)
   const relevant = seen.warnings.filter(message => /ctx\.commands is unavailable|agentPresets and systemPrompt unavailable/u.test(message))
-  assert.equal(relevant.length, 2, `warnings: ${seen.warnings.join(' | ')}`)
+  assert.equal(relevant.length, 1, `warnings: ${seen.warnings.join(' | ')}`)
   assert.match(relevant[0], /ctx\.commands is unavailable; 14 commands not registered/u)
-  assert.match(relevant[1], /agentPresets and systemPrompt unavailable/u)
 })
 
 test('a production deploy is denied by the deploy gate before dispatch', async () => {
@@ -159,8 +155,11 @@ test('a production deploy is denied by the deploy gate before dispatch', async (
   // `sf-deploy-gate` refuses a production deploy that was not confirmed.
   const { ctx, seen } = host({
     shell: request => {
-      // Only the deploy gate answers; the other PreToolUse hooks allow.
-      const deny = /sf-deploy-gate/u.test(request.command)
+      // Only the deploy gate answers; the other PreToolUse hooks allow. The
+      // gate runs as `node .../deploy-gate-cli.js` — `hookArgv` rewrites the
+      // Bash shim to its Node driver — so the marker is that file, not the
+      // upstream `sf-deploy-gate` name the shim carried.
+      const deny = /deploy-gate-cli\.js/u.test(request.command)
       return {
         exitCode: 0,
         timedOut: false,
@@ -191,12 +190,38 @@ test('an unrelated tool call runs no hook at all', async () => {
   assert.equal(seen.executed.length, 0)
 })
 
-test('submitPrompt uses the agent inbox and reports when there is none', () => {
+test('submitPrompt queues a turn through the agent and reports when it cannot', () => {
+  // `dsh-agent-loop` puts `followup`/`steer`/`inject` on the driver itself, not
+  // on an `agent.inbox`: reaching through `inbox` found nothing and every
+  // slash command threw "the invoking agent exposes no inbox".
   const seen = []
-  submitPrompt({ inbox: { followup: message => seen.push(message) } }, 'hello')
+  submitPrompt({ followup: message => seen.push(message) }, 'hello')
   assert.equal(seen[0].role, 'user')
   assert.deepEqual(seen[0].content, [{ type: 'text', text: 'hello' }])
   assert.deepEqual(seen[0].source, { kind: 'user' })
-  assert.throws(() => submitPrompt({}, 'hello'), /exposes no inbox/u)
+  assert.throws(() => submitPrompt({}, 'hello'), /cannot receive a queued turn/u)
+})
+
+test('submitPrompt falls back to steer, then inject', () => {
+  const seen = []
+  submitPrompt({ steer: message => seen.push(message) }, 'welcome')
+  assert.deepEqual(seen[0].content, [{ type: 'text', text: 'welcome' }])
+  submitPrompt({ inject: message => seen.push(message) }, 'welcome')
+  assert.equal(seen.length, 2)
+})
+
+test('submitPrompt prefers followup, then steer, then inject', () => {
+  const order = []
+  const agent = {
+    followup: () => order.push('followup'),
+    steer: () => order.push('steer'),
+    inject: () => order.push('inject'),
+  }
+  submitPrompt(agent, 'x')
+  assert.deepEqual(order, ['followup'])
+  submitPrompt({ steer: agent.steer, inject: agent.inject }, 'x')
+  assert.deepEqual(order, ['followup', 'steer'])
+  submitPrompt({ inject: agent.inject }, 'x')
+  assert.deepEqual(order, ['followup', 'steer', 'inject'])
 })
 

@@ -253,10 +253,15 @@ export function submitPrompt(agent, text) {
     content: Object.freeze([Object.freeze({ type: 'text', text })]),
     source: Object.freeze({ kind: 'user' }),
   })
-  const inbox = agent?.inbox
-  if (typeof inbox?.followup === 'function') inbox.followup(message)
-  else if (typeof inbox?.steer === 'function') inbox.steer(message)
-  else throw new Error(`${name}: the invoking agent exposes no inbox to receive this command`)
+  // The delivery methods live on the agent itself: `dsh-agent-loop` exposes
+  // `followup` (queue a new turn), `steer` (next step) and `inject` (next step,
+  // no wake). Reaching through `agent.inbox` found nothing, so every command
+  // threw. `followup` is right here: a slash command asks for a completed turn,
+  // and it wakes the driver, which `inject` deliberately does not.
+  if (typeof agent?.followup === 'function') agent.followup(message)
+  else if (typeof agent?.steer === 'function') agent.steer(message)
+  else if (typeof agent?.inject === 'function') agent.inject(message)
+  else throw new Error(`${name}: the invoking agent cannot receive a queued turn`)
 }
 
 /**

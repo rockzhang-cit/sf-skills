@@ -41,6 +41,18 @@ function sessionStartSource(source) {
 }
 
 /**
+ * Sessions whose delivery is in flight.
+ *
+ * `agent/inbox/inserted` is emitted for every splice — including the splice
+ * `inject` performs — so a hook that runs on that event and delivers a message
+ * re-enters itself. The message source keeps the two apart as well, but the
+ * event is published asynchronously and a burst could still interleave; this
+ * set is the belt to that braces. It is process-wide because one plugin row
+ * serves every session.
+ */
+const DELIVERING = new Set()
+
+/**
  * Deliver a context text to an agent without starting a turn for it.
  * @param agent - the agent the hook fired for.
  * @param text - what the hook printed.
@@ -52,10 +64,23 @@ function deliverContext(agent, text, logger) {
     id: globalThis.crypto.randomUUID(),
     role: 'user',
     content: Object.freeze([Object.freeze({ type: 'text', text })]),
-    source: Object.freeze({ kind: 'user' }),
+    // NOT `kind: 'user'`: `agent/inbox/inserted` fires for every splice, so a
+    // `user` source re-runs the UserPromptSubmit hooks on their own output.
+    source: Object.freeze({ kind: 'injected' }),
   })
   try {
-    agent?.inbox?.inject?.(message)
+    // `inject` is on the agent, not on an `agent.inbox`. It still splices the
+    // inbox, so the listener below also checks the guard set while this runs.
+    const key = String(agent?.session?.id ?? '')
+    DELIVERING.add(key)
+    try {
+      if (typeof agent?.inject === 'function') agent.inject(message)
+      else if (typeof agent?.followup === 'function') agent.followup(message)
+    } finally {
+      // The emit is synchronous inside `inject`, so the guard only has to span
+      // that call.
+      DELIVERING.delete(key)
+    }
   } catch (error) {
     logger?.warn?.(`lifecycle: could not deliver hook context: ${error instanceof Error ? error.message : String(error)}`)
   }
@@ -119,22 +144,37 @@ export function applyLifecycle(ctx, options) {
 
   const onPrompt = specsFor(specs, 'UserPromptSubmit', ['UserPromptExpansion'])
   if (onPrompt.length > 0 && typeof ctx.on === 'function') {
+    // `deliverContext` feeds its output back into the inbox, so the listener it
+    // sits on would re-enter forever. Two guards, because either alone has a
+    // hole: a non-`user` source skips everything we deliver ourselves, and a
+    // per-agent re-entry flag catches a delivery that arrives while a batch is
+    // still running (the events are emitted asynchronously, so the flag is what
+    // stops a burst from stacking). The session was previously unusable while
+    // this looped.
+    const running = new Set()
     ctx.effect(() => ctx.on('agent/inbox/inserted', payload => {
       const message = payload?.message
       if (message?.source?.kind !== 'user') return
       const agent = payload?.agent
+      const key = String(agent?.session?.id ?? '')
+      if (running.has(key)) return
+      // A delivery in flight is this listener's own output coming back.
+      if (DELIVERING.has(key)) return
       const text = (message.content ?? [])
         .filter(block => block?.type === 'text')
         .map(block => block.text)
         .join('\n')
+      running.add(key)
       void run(onPrompt, lifecyclePayload('UserPromptSubmit', {
         cwd: agentCwd(agent),
-        sessionId: String(agent?.session?.id ?? ''),
+        sessionId: key,
         prompt: text,
       }), agent).then(result => {
         for (const reply of result.texts) deliverContext(agent, reply, logger)
       }).catch(error => {
         warn(`UserPromptSubmit hooks failed: ${error instanceof Error ? error.message : String(error)}`)
+      }).finally(() => {
+        running.delete(key)
       })
     }))
   }

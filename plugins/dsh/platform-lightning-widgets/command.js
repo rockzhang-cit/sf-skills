@@ -26,16 +26,22 @@ export const inject = ['commands']
  * @param text - the rendered command body.
  */
 function submit(agent, text) {
+  // The delivery methods live on the agent itself, not on an `agent.inbox`:
+  // `dsh-agent-loop`'s ReactDriver exposes `followup` (queue a new turn),
+  // `steer` (next step) and `inject` (next step, no wake). Reaching through
+  // `agent.inbox` found nothing, so every command threw. `followup` is the
+  // right one here: a slash command asks for a completed turn, and it wakes
+  // the driver, which `inject` deliberately does not.
   const message = Object.freeze({
     id: globalThis.crypto.randomUUID(),
     role: 'user',
     content: Object.freeze([Object.freeze({ type: 'text', text })]),
     source: Object.freeze({ kind: 'user' }),
   })
-  const inbox = agent?.inbox
-  if (typeof inbox?.followup === 'function') inbox.followup(message)
-  else if (typeof inbox?.steer === 'function') inbox.steer(message)
-  else throw new Error(`${OWNER}: the invoking agent exposes no inbox to receive this command`)
+  if (typeof agent?.followup === 'function') agent.followup(message)
+  else if (typeof agent?.steer === 'function') agent.steer(message)
+  else if (typeof agent?.inject === 'function') agent.inject(message)
+  else throw new Error(`${OWNER}: the invoking agent cannot receive a queued turn`)
 }
 
 /**

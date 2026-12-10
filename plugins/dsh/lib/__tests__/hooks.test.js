@@ -160,7 +160,8 @@ test('a PostToolUse hook delivers its advisory to the model', async () => {
   // SLDS assessment had no reader.
   const listeners = []
   const injected = []
-  const agent = { session: { header: { cwd: 'C:\\p' } }, inbox: { inject: message => injected.push(message) } }
+  // `dsh-agent-loop` puts `inject` on the agent itself, not on an `agent.inbox`.
+  const agent = { session: { header: { cwd: 'C:\\p' } }, inject: message => injected.push(message) }
   const ctx = {
     on: (name, fn) => { listeners.push({ name, fn }); return () => {} },
     effect: fn => fn(),
