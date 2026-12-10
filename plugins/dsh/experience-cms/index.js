@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { discoverAgents, personaSection } from './lib/agents.js'
 import { discoverCommands, registerCommands } from './lib/commands.js'
 import { discoverSkills, getSkill, toProviderItems } from './lib/skills.js'
+import { projectScoped } from './lib/project-scope.js'
 
 import { applyPreToolUseGuards } from './guards.js'
 import { applyLifecycle } from './lifecycle.js'
@@ -180,11 +181,17 @@ function publish(ctx, source, config, warn, logger) {
   // A command-only plugin ships no skills directory; that is not a defect.
   if (records.length === 0 && existsSync(skillsDir)) warn(`no skills found under ${skillsDir}`)
   if (records.length > 0) {
-    const register = () => ctx.skills.registerProvider(() => ({
+    // Published only inside a Salesforce DX project. A profile serves every
+    // project on the machine, so a global catalog would spend thousands of
+    // tokens of Salesforce instructions in a session that is not about
+    // Salesforce. `SF_SFDX_PROJECT_ROOT` pins one answer, which is the one case
+    // where the project is known before any session exists.
+    const always = typeof config.sourceDir === 'string' && config.sourceDir !== ''
+    const register = () => ctx.skills.registerProvider(() => projectScoped({
       name: PROVIDER,
       list: async () => toProviderItems(records, PROVIDER, RANK),
       get: async candidate => getSkill(records, candidate, PROVIDER, RANK),
-    }))
+    }, { always: always || process.env.SF_SFDX_PROJECT_ROOT !== undefined }))
     if (typeof ctx.effect === 'function') ctx.effect(register)
     else register()
     logger?.info?.(`${name}: published ${records.length} skills from ${source}`)

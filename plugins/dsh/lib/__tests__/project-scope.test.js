@@ -1,0 +1,83 @@
+/**
+ * Skills belong to the project they describe.
+ *
+ * A DSH profile serves every project on the machine and a plugin row mounts
+ * once, so a globally registered catalog puts Salesforce instructions in front
+ * of a session that is not about Salesforce. `SkillProvider.list` receives the
+ * directory being listed, which is the moment the answer is knowable.
+ *
+ * @module dsh-sf-skills-test-project-scope
+ */
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { inSalesforceProject, projectScoped } from '../project-scope.js'
+
+/** A throwaway tree: one DX project, one directory outside it. */
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-scope-'))
+  const project = join(root, 'sf-project')
+  const nested = join(project, 'force-app', 'main')
+  const other = join(root, 'other-project')
+  mkdirSync(nested, { recursive: true })
+  mkdirSync(other, { recursive: true })
+  writeFileSync(join(project, 'sfdx-project.json'), '{"packageDirectories":[]}')
+  return { root, project, nested, other, cleanup: () => rmSync(root, { recursive: true, force: true }) }
+}
+
+/** A provider that always answers, so the wrapper is what is under test. */
+function alwaysProvider() {
+  return {
+    name: 'sf-test',
+    list: async () => [{ name: 'a-skill' }],
+    get: async () => ({ name: 'a-skill', content: 'body' }),
+  }
+}
+
+test('inSalesforceProject finds the marker at or above a directory', t => {
+  const files = fixture()
+  try {
+    assert.equal(inSalesforceProject(files.project), true)
+    assert.equal(inSalesforceProject(files.nested), true, 'a nested directory must see the root marker')
+    assert.equal(inSalesforceProject(files.other), false)
+    assert.equal(inSalesforceProject(''), false)
+    assert.equal(inSalesforceProject(undefined), false)
+  } finally {
+    files.cleanup()
+  }
+})
+
+test('a scoped provider answers inside a project and nowhere else', async t => {
+  const files = fixture()
+  try {
+    const scoped = projectScoped(alwaysProvider())
+    assert.equal((await scoped.list({ cwd: files.nested })).length, 1, 'a DX project must see its skills')
+    assert.deepEqual(await scoped.list({ cwd: files.other }), [], 'an unrelated project must see none')
+    assert.ok(await scoped.get({ name: 'a-skill' }, { cwd: files.nested }))
+    assert.equal(await scoped.get({ name: 'a-skill' }, { cwd: files.other }), undefined)
+  } finally {
+    files.cleanup()
+  }
+})
+
+test('a pinned project answers everywhere', async t => {
+  const files = fixture()
+  try {
+    // `SF_SFDX_PROJECT_ROOT` names the project explicitly; a profile pinned
+    // that way has one answer, and hiding skills from a session whose directory
+    // is unknown would be worse than showing them.
+    const pinned = projectScoped(alwaysProvider(), { always: true })
+    assert.equal((await pinned.list({ cwd: files.other })).length, 1)
+    assert.ok(await pinned.get({ name: 'a-skill' }, { cwd: files.other }))
+  } finally {
+    files.cleanup()
+  }
+})
+
+test('the wrapper keeps the provider name it was given', () => {
+  assert.equal(projectScoped(alwaysProvider()).name, 'sf-test')
+})
