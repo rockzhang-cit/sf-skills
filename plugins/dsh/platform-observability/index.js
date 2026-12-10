@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 
 import { discoverAgents, personaSection } from './lib/agents.js'
 import { discoverCommands, registerCommands } from './lib/commands.js'
-import { discoverSkills, getSkill, toProviderItems } from './lib/skills.js'
+import { discoverSkills, filterSkills, getSkill, toProviderItems } from './lib/skills.js'
 import { projectScoped } from './lib/project-scope.js'
 
 import { applyPreToolUseGuards } from './guards.js'
@@ -79,7 +79,12 @@ export function resolveConfig(value) {
   if (raw.sourceDir !== undefined && typeof raw.sourceDir !== 'string') {
     throw new TypeError('@rockzhang/dsh-sf-platform-observability: "sourceDir" must be a string')
   }
-  return { sourceDir: raw.sourceDir }
+  if (raw.skills !== undefined) {
+    if (!Array.isArray(raw.skills) || raw.skills.some(skill => typeof skill !== 'string' || skill === '')) {
+      throw new TypeError('@rockzhang/dsh-sf-platform-observability: "skills" must be a list of non-empty strings')
+    }
+  }
+  return { sourceDir: raw.sourceDir, skills: raw.skills }
 }
 
 /**
@@ -186,9 +191,11 @@ export function apply(ctx, rawConfig) {
  */
 function publish(ctx, source, config, warn, logger) {
   const skillsDir = join(source, 'skills')
-  const records = discoverSkills(skillsDir, PROVIDER, file => warn(`skipped skill "${file}"`))
+  const discovered = discoverSkills(skillsDir, PROVIDER, file => warn(`skipped skill "${file}"`))
+  const records = filterSkills(discovered, config.skills, skill => warn(`skill filter names "${skill}", which this bundle does not publish`))
   // A command-only plugin ships no skills directory; that is not a defect.
-  if (records.length === 0 && existsSync(skillsDir)) warn(`no skills found under ${skillsDir}`)
+  if (discovered.length === 0 && existsSync(skillsDir)) warn(`no skills found under ${skillsDir}`)
+  else if (discovered.length > 0 && records.length === 0) warn(`skill filter matched none of the ${discovered.length} skills`)
   if (records.length > 0) {
     // Published only inside a Salesforce DX project. A profile serves every
     // project on the machine, so a global catalog would spend thousands of

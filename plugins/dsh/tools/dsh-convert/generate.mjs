@@ -114,7 +114,7 @@ export function portNotes(pluginDir, manifest) {
     notes.push({ kind: 'hooks', detail: 'hooks/codex-hooks.json targets Codex, not Claude Code: not converted' })
   }
   if (existsSync(join(pluginDir, 'shared', 'hooks'))) {
-    notes.push({ kind: 'hooks', detail: 'shared/hooks/*.py are agent helper scripts, not hook declarations: not converted' })
+    notes.push({ kind: 'hooks', detail: 'shared/hooks/*.py are helper scripts copied into the snapshot; they run only when a converted hook command names them' })
   }
   const agentsDir = join(pluginDir, 'agents')
   if (existsSync(agentsDir)) {
@@ -125,7 +125,7 @@ export function portNotes(pluginDir, manifest) {
       if (named !== null) {
         notes.push({
           kind: 'agents',
-          detail: `agents/${agent} declares \`skills: ${named[1].trim()}\`: DSH presets have no per-agent skill filter, so the whole bundle's skills are visible`,
+          detail: `agents/${agent} declares \`skills: ${named[1].trim()}\`: the preset's skill-provider row carries that list, so the preset publishes only those skills`,
         })
       }
     }
@@ -155,6 +155,48 @@ export function pluginIdentity(manifest) {
 }
 
 /**
+ * Per-group icon colors: platform, service, experience, dx, industries.
+ */
+export const ICON_GROUPS = Object.freeze({
+  platform: '#0b5cab',
+  service: '#0f7f6a',
+  experience: '#7a3ea3',
+  dx: '#b45f06',
+  industries: '#8a6d3b',
+})
+
+/**
+ * The icon group for one bundle slug.
+ * @param slug - the plugin slug.
+ * @returns the group name and color.
+ */
+export function iconGroup(slug) {
+  if (/^(consumer-goods|education-cloud)$/u.test(slug)) return { name: 'industries', color: ICON_GROUPS.industries }
+  if (/^dx-/u.test(slug)) return { name: 'dx', color: ICON_GROUPS.dx }
+  if (/^(experience-|commerce-)/u.test(slug)) return { name: 'experience', color: ICON_GROUPS.experience }
+  if (/^service-/u.test(slug)) return { name: 'service', color: ICON_GROUPS.service }
+  return { name: 'platform', color: ICON_GROUPS.platform }
+}
+
+/**
+ * Render one bundle icon: the same frame for every plugin, colored by group.
+ * @param slug - the plugin slug.
+ * @returns the SVG text.
+ */
+export function renderIcon(slug) {
+  const group = iconGroup(slug)
+  const parts = slug.split('-').filter(Boolean)
+  const initials = (parts.length > 1 ? parts.map(part => part[0]).join('') : slug.slice(0, 2)).slice(0, 2).toUpperCase()
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="${slug}">`,
+    `  <rect width="128" height="128" rx="28" fill="${group.color}"/>`,
+    `  <text x="64" y="82" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="52" font-weight="700" fill="#ffffff">${initials}</text>`,
+    '</svg>',
+    '',
+  ].join('\n')
+}
+
+/**
  * Render `package.json` for a converted bundle.
  * @param manifest - the upstream manifest.
  * @param identity - from {@link pluginIdentity}.
@@ -169,7 +211,7 @@ export function bundleManifest(manifest, identity, files) {
     description: manifest.description ?? identity.slug,
     type: 'module',
     main: 'index.js',
-    exports: { '.': './index.js', './locale/*.json': './locale/*.json' },
+    exports: { '.': './index.js', './locale/*.json': './locale/*.json', './icon': './icon.svg' },
     peerDependencies: { '@deepseek-ai/cordis': '*' },
     engines: { node: '>=22.14.0' },
     repository: { type: 'git', url: 'git+https://github.com/rockzhang-cit/sf-skills.git', directory: `plugins/dsh/${identity.slug}` },
@@ -213,7 +255,7 @@ import { fileURLToPath } from 'node:url'
 
 import { discoverAgents, personaSection } from './lib/agents.js'
 import { discoverCommands, registerCommands } from './lib/commands.js'
-import { discoverSkills, getSkill, toProviderItems } from './lib/skills.js'
+import { discoverSkills, filterSkills, getSkill, toProviderItems } from './lib/skills.js'
 import { projectScoped } from './lib/project-scope.js'
 
 import { applyPreToolUseGuards } from './guards.js'
@@ -277,7 +319,12 @@ export function resolveConfig(value) {
   if (raw.sourceDir !== undefined && typeof raw.sourceDir !== 'string') {
     throw new TypeError('${identity.pkg}: "sourceDir" must be a string')
   }
-  return { sourceDir: raw.sourceDir }
+  if (raw.skills !== undefined) {
+    if (!Array.isArray(raw.skills) || raw.skills.some(skill => typeof skill !== 'string' || skill === '')) {
+      throw new TypeError('${identity.pkg}: "skills" must be a list of non-empty strings')
+    }
+  }
+  return { sourceDir: raw.sourceDir, skills: raw.skills }
 }
 
 /**
@@ -384,9 +431,11 @@ export function apply(ctx, rawConfig) {
  */
 function publish(ctx, source, config, warn, logger) {
   const skillsDir = join(source, 'skills')
-  const records = discoverSkills(skillsDir, PROVIDER, file => warn(\`skipped skill "\${file}"\`))
+  const discovered = discoverSkills(skillsDir, PROVIDER, file => warn(\`skipped skill "\${file}"\`))
+  const records = filterSkills(discovered, config.skills, skill => warn(\`skill filter names "\${skill}", which this bundle does not publish\`))
   // A command-only plugin ships no skills directory; that is not a defect.
-  if (records.length === 0 && existsSync(skillsDir)) warn(\`no skills found under \${skillsDir}\`)
+  if (discovered.length === 0 && existsSync(skillsDir)) warn(\`no skills found under \${skillsDir}\`)
+  else if (discovered.length > 0 && records.length === 0) warn(\`skill filter matched none of the \${discovered.length} skills\`)
   if (records.length > 0) {
     // Published only inside a Salesforce DX project. A profile serves every
     // project on the machine, so a global catalog would spend thousands of
@@ -472,8 +521,18 @@ function readHooks(source, warn) {
  * @param identity - from {@link pluginIdentity}.
  * @returns the row.
  */
-export function providerRow(identity) {
-  return { id: 'skill-provider', name: identity.pkg, config: {} }
+/**
+ * The skill provider row a preset mounts.
+ *
+ * The row carries the agent's `skills:` list when it declares one, so the
+ * bundle publishes that subset inside the preset instead of every skill.
+ * @param identity - from {@link pluginIdentity}.
+ * @param agent - the preset's agent record.
+ * @returns the row.
+ */
+export function providerRow(identity, agent) {
+  const config = Array.isArray(agent?.skills) && agent.skills.length > 0 ? { skills: agent.skills } : {}
+  return { id: 'skill-provider', name: identity.pkg, config }
 }
 
 /**
@@ -507,7 +566,7 @@ export function renderPatch(pluginDir, manifest, identity, options = {}) {
       name: agent.name,
       description: dshDescription(agent.description),
       order: 900 + index,
-      plugins: presetPlugins({ ...agent, body: dshBody(agent.body) }, { rows: [...mcp, providerRow(identity)].map(row => ({ ...row, id: `${agent.name}-${row.id}` })) }).plugins,
+      plugins: presetPlugins({ ...agent, body: dshBody(agent.body) }, { rows: [...mcp, providerRow(identity, agent)].map(row => ({ ...row, id: `${agent.name}-${row.id}` })) }).plugins,
     },
   }))
   const notes = portNotes(pluginDir, manifest)
@@ -545,8 +604,8 @@ export function renderReadme(pluginDir, manifest, identity) {
     '',
     `Converts the **${manifest.displayName ?? identity.slug}** Claude Code plugin into a DSH plugin bundle: the same`,
     'skills, commands, agents and hooks, published through DSH services instead of a',
-    'Claude Code plugin directory. Nothing upstream is copied; the bundle reads it',
-    'in place, so an upstream edit reaches DSH without a rebuild.',
+    'Claude Code plugin directory. The bundle ships a generated snapshot of the',
+    'upstream resources in `plugin/`; rerun the generator after an upstream edit.',
     '',
     '## What the bundle publishes',
     '',
@@ -692,6 +751,7 @@ export function renderBundle(pluginDir, options = {}) {
   const patch = renderPatch(pluginDir, manifest, identity, { publish: true })
   writeFileSync(join(dir, 'cordis.patch.yml'), patch)
   writeFileSync(join(dir, 'README.md'), renderReadme(pluginDir, manifest, identity))
+  writeFileSync(join(dir, 'icon.svg'), renderIcon(identity.slug))
   mkdirSync(join(dir, 'locale'), { recursive: true })
   writeFileSync(join(dir, 'locale', 'en.json'), JSON.stringify({
     meta: {
@@ -699,7 +759,7 @@ export function renderBundle(pluginDir, options = {}) {
       description: manifest.description ?? '',
     },
   }, null, 2) + '\n')
-  const files = ['index.js', 'cordis.patch.yml', 'README.md', 'locale', 'lib', 'plugin', 'lifecycle.js', 'guards.js', 'command.js', 'preset.js']
+  const files = ['index.js', 'cordis.patch.yml', 'README.md', 'icon.svg', 'locale', 'lib', 'plugin', 'lifecycle.js', 'guards.js', 'command.js', 'preset.js']
   writeFileSync(join(dir, 'package.json'), JSON.stringify(bundleManifest(manifest, identity, files), null, 2) + '\n')
   return { dir, files, identity }
 }

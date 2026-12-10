@@ -64,7 +64,7 @@ export function presetPatchRows(sourceDir, bundle = bundleDir, options = {}) {
     const { plugins, unmapped: missing } = presetPlugins(rewritten, {
       rows: [
         ...mcpRowList,
-        { id: 'skill-provider', name: identity.pkg, config: mcp },
+        { id: 'skill-provider', name: identity.pkg, config: { ...mcp, ...(agent.skills?.length ? { skills: agent.skills } : {}) } },
       ],
     })
     for (const tool of missing) unmapped.push(`${agent.name}: ${tool}`)

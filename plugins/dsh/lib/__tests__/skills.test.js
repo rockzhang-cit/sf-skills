@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { summarizeDescription, routingSignal, discoverSkills, toProviderItems } from '../skills.js'
+import { summarizeDescription, routingSignal, discoverSkills, filterSkills, toProviderItems } from '../skills.js'
 
 const FENCE = '---'
 
@@ -11,6 +11,17 @@ function skill(root, dir, frontmatter, body = 'Body text.') {
   mkdirSync(join(root, dir), { recursive: true })
   writeFileSync(join(root, dir, 'SKILL.md'), `${FENCE}\n${frontmatter}\n${FENCE}\n\n${body}\n`)
 }
+
+test('filterSkills keeps the declared names and reports misses', () => {
+  const records = [{ name: 'a' }, { name: 'b' }, { name: 'c' }]
+  const missing = []
+  assert.deepEqual(filterSkills(records, ['a', 'c'], name => missing.push(name)).map(record => record.name), ['a', 'c'])
+  assert.deepEqual(missing, [])
+  assert.equal(filterSkills(records), records)
+  assert.deepEqual(filterSkills(records, []), records)
+  assert.deepEqual(filterSkills(records, ['z'], name => missing.push(name)), [])
+  assert.deepEqual(missing, ['z'])
+})
 
 test('summarizeDescription keeps the capability, drops the routing sentences', () => {
   const raw = 'Author Apex classes and triggers. TRIGGER when: the user asks to write Apex; DO NOT TRIGGER when: the user edits metadata.'

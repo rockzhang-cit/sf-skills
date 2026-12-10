@@ -212,6 +212,26 @@ export function discoverSkills(skillsDir, source, onSkip = () => {}) {
 }
 
 /**
+ * Keep only the skills one agent declares.
+ *
+ * An upstream `agents/*.md` may carry `skills: a, b`; a preset provider row
+ * receives that list and publishes the subset. An absent or empty list keeps
+ * every skill, which is what the host row and agents without the field use.
+ * @param records - records from {@link discoverSkills}.
+ * @param names - the declared skill names, or undefined.
+ * @param onMissing - called with each name no record carries.
+ * @returns the filtered records.
+ */
+export function filterSkills(records, names, onMissing = () => {}) {
+  if (!Array.isArray(names) || names.length === 0) return records
+  const wanted = new Set(names)
+  const kept = records.filter(record => wanted.has(record.name))
+  const found = new Set(kept.map(record => record.name))
+  for (const name of names) if (!found.has(name)) onMissing(name)
+  return kept
+}
+
+/**
  * Render records as `SkillProvider` catalog items.
  * @param records - records from {@link discoverSkills}.
  * @param provider - provider name.

@@ -25,7 +25,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { discoverSkills, toProviderItems, getSkill } from './lib/skills.js'
+import { discoverSkills, filterSkills, toProviderItems, getSkill } from './lib/skills.js'
 import { projectScoped } from './lib/project-scope.js'
 import { discoverCommands, registerCommands, commandDefinition } from './lib/commands.js'
 import { discoverAgents, presetDefinition, personaSection, commandPresetRows } from './lib/agents.js'
@@ -106,6 +106,8 @@ export function upstreamDir(configured) {
 /** Default configuration; mirrors `userConfig` in the upstream plugin.json. */
 export const DEFAULT_CONFIG = Object.freeze({
   sourceDir: undefined,
+  /** A preset row's agent-declared skill subset; undefined publishes all. */
+  skills: undefined,
   ui_mode: 'full',
   skills_first: 'enforce',
   plugin_match_sensitivity: 'standard',
@@ -177,6 +179,12 @@ export function resolveConfig(value) {
   const config = {}
   for (const key of Object.keys(DEFAULT_CONFIG)) config[key] = valueOf(key, raw[key])
   config.sourceDir = valueOf('sourceDir', raw.sourceDir)
+  if (raw.skills !== undefined) {
+    if (!Array.isArray(raw.skills) || raw.skills.some(skill => typeof skill !== 'string' || skill === '')) {
+      throw new TypeError(`${name}: skills must be a list of non-empty strings`)
+    }
+    config.skills = [...new Set(raw.skills)]
+  }
   if (raw.commandBody !== undefined || raw.commandName !== undefined) {
     if (typeof raw.commandBody !== 'string' || typeof raw.commandName !== 'string') {
       throw new TypeError(`${name}: commandBody and commandName must both be strings when either is set`)
@@ -303,11 +311,13 @@ function publish(ctx, source, config) {
 
   const skillsDir = join(source, 'skills')
   const skippedSkills = []
-  const records = discoverSkills(skillsDir, PROVIDER, skill => skippedSkills.push(skill))
+  const discovered = discoverSkills(skillsDir, PROVIDER, skill => skippedSkills.push(skill))
   for (const skill of skippedSkills) warn(`skipped skill directory "${skill}" (no usable frontmatter or SKILL.md)`)
+  const records = filterSkills(discovered, config.skills, skill => warn(`skill filter names "${skill}", which this bundle does not publish`))
   // A plugin that ships no skills directory is a command-only plugin, not a
   // broken one.
-  if (records.length === 0 && existsSync(skillsDir)) warn(`no skills found under ${skillsDir}`)
+  if (discovered.length === 0 && existsSync(skillsDir)) warn(`no skills found under ${skillsDir}`)
+  else if (discovered.length > 0 && records.length === 0) warn(`skill filter matched none of the ${discovered.length} skills`)
 
   if (records.length > 0) {
     // Published only inside a Salesforce DX project. A profile serves every

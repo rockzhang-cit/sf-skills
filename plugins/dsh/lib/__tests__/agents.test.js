@@ -6,7 +6,7 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { discoverAgents, dshDescription, splitAgentFile, agentTools, toolRowConfigs, presetPlugins } from '../agents.js'
+import { discoverAgents, dshDescription, splitAgentFile, agentSkills, agentTools, toolRowConfigs, presetPlugins } from '../agents.js'
 
 const UPSTREAM = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..', 'builder', 'salesforce-development')
 
@@ -21,6 +21,12 @@ test('dshDescription replaces the auto-activation claim', () => {
     dshDescription('Primary agent. Activates automatically in Salesforce projects (sfdx-project.json present).'),
     'Primary agent. Select this preset in a Salesforce project (sfdx-project.json present).',
   )
+})
+
+test('agentSkills reads the frontmatter list', () => {
+  assert.deepEqual(agentSkills('agentforce-generate, agentforce-test'), ['agentforce-generate', 'agentforce-test'])
+  assert.deepEqual(agentSkills('[a, b]'), ['a', 'b'])
+  assert.deepEqual(agentSkills(''), [])
 })
 
 test('agentTools maps Claude Code names onto DSH tool names', () => {
@@ -74,5 +80,6 @@ test('discoverAgents reads the upstream agent', () => {
   assert.equal(agents.length, 1)
   assert.equal(agents[0].name, 'salesforce-dev')
   assert.deepEqual(agents[0].tools, ['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep', 'Skill'])
+  assert.deepEqual(agents[0].skills, [])
   assert.match(agents[0].body, /Capability Resolution Hierarchy/u)
 })

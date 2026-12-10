@@ -5,7 +5,7 @@
 # the agent body becomes the persona, and its tool list becomes row flags.
 #
 # MCP servers: none
-# Upstream capabilities mapped elsewhere: hooks (2 event(s) in plugin.json: PreToolUse hooks become tools/pre-execute policy, other events become agent/session listeners); hooks (shared/hooks/*.py are agent helper scripts, not hook declarations: not converted); agents (agents/adlc-author.md declares `skills: agentforce-generate`: DSH presets have no per-agent skill filter, so the whole bundle's skills are visible)
+# Upstream capabilities mapped elsewhere: hooks (2 event(s) in plugin.json: PreToolUse hooks become tools/pre-execute policy, other events become agent/session listeners); hooks (shared/hooks/*.py are helper scripts copied into the snapshot; they run only when a converted hook command names them); agents (agents/adlc-author.md declares `skills: agentforce-generate`: the preset's skill-provider row carries that list, so the preset publishes only those skills)
 - insert:
     - id: preset-adlc-author
       name: ./preset.js
@@ -219,7 +219,9 @@
               customSkillDirs: []
           - id: adlc-author-skill-provider
             name: "@rockzhang/dsh-sf-agentforce-adlc"
-            config: {}
+            config:
+              skills:
+                - agentforce-generate
     - id: preset-adlc-engineer
       name: ./preset.js
       config:
@@ -456,7 +458,10 @@
               customSkillDirs: []
           - id: adlc-engineer-skill-provider
             name: "@rockzhang/dsh-sf-agentforce-adlc"
-            config: {}
+            config:
+              skills:
+                - agentforce-generate
+                - agentforce-test
     - id: preset-adlc-orchestrator
       name: ./preset.js
       config:
@@ -638,7 +643,11 @@
               customSkillDirs: []
           - id: adlc-orchestrator-skill-provider
             name: "@rockzhang/dsh-sf-agentforce-adlc"
-            config: {}
+            config:
+              skills:
+                - agentforce-generate
+                - agentforce-test
+                - agentforce-observe
     - id: preset-adlc-qa
       name: ./preset.js
       config:
@@ -958,7 +967,10 @@
               customSkillDirs: []
           - id: adlc-qa-skill-provider
             name: "@rockzhang/dsh-sf-agentforce-adlc"
-            config: {}
+            config:
+              skills:
+                - agentforce-test
+                - agentforce-observe
     - id: sf-agentforce-adlc
       name: "@rockzhang/dsh-sf-agentforce-adlc"
       config: {}

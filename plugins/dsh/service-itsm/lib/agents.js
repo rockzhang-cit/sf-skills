@@ -104,6 +104,22 @@ export function agentTools(value) {
 }
 
 /**
+ * Read an agent's `skills:` frontmatter list.
+ *
+ * Upstream spells it as a comma list (`agentforce-generate, agentforce-test`)
+ * and occasionally as a flow list; both reduce to names.
+ * @param value - the raw frontmatter value.
+ * @returns unique skill names.
+ */
+export function agentSkills(value) {
+  const text = String(value ?? '').replace(/^\[|\]$/gu, '')
+  return [...new Set(text
+    .split(/[,\s]+/u)
+    .map(item => item.trim().replace(/^["']|["']$/gu, ''))
+    .filter(Boolean))]
+}
+
+/**
  * Read one agent file.
  * @param file - absolute path to `*.md`.
  * @returns the agent record, or undefined when a required field is missing.
@@ -117,6 +133,7 @@ export function readAgent(file) {
     name: fields.name,
     description: fields.description,
     tools: agentTools(fields.tools),
+    skills: agentSkills(fields.skills),
     body,
     file,
   }

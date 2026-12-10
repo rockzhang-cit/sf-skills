@@ -7,7 +7,8 @@
   "main": "index.js",
   "exports": {
     ".": "./index.js",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*"
@@ -33,6 +34,7 @@
     "index.js",
     "cordis.patch.yml",
     "README.md",
+    "icon.svg",
     "locale",
     "lib",
     "plugin",

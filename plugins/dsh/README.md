@@ -4,13 +4,13 @@ Every Claude Code plugin under [`plugins/builder/`](../builder) now has a DSH
 counterpart here. A Claude Code plugin is *data* — skill folders, slash-command
 markdown, agent personas, hook declarations and MCP servers — while a DSH plugin
 is *a module that claims that data through DSH services*. These bundles are the
-claim: nothing is copied out of `plugins/builder/`, and an upstream edit reaches
-DSH on the next activation without a rebuild.
+claim: the generator snapshots the upstream resources into each bundle's
+`plugin/`, and an upstream edit needs a regenerate (`tools/dsh-convert/generate.mjs`).
 
 - 22 bundles, one per upstream plugin, each named `dsh-sf-<slug>`.
-- 175 skills, 15 slash commands, 6 agent personas, 42 hook declarations and
+- 175 skills, 15 slash commands, 6 agent personas, 45 hook declarations and
   4 MCP servers, carried across unchanged; the pilot alone accounts for 38
-  skills, 14 commands, 1 agent, 39 hooks and 4 MCP servers.
+  skills, 14 commands, 1 agent, 42 hooks and 4 MCP servers.
 - Zero npm dependencies: everything uses `node:*` only.
 - `plugins/builder/**` is never modified.
 
@@ -20,10 +20,14 @@ DSH on the next activation without a rebuild.
 |---|---|---|
 | `skills/<name>/SKILL.md` | `ctx.skills.registerProvider` | One provider per bundle (`sf-<slug>`, rank 600), so a bundle's own skills outrank generic ones. |
 | `commands/<name>.md` | `ctx.commands.register` | `$ARGUMENTS` is substituted by the bundle; the body is delivered as the invoking agent's next turn, because a DSH command may not call the model itself. |
-| `agents/<name>.md` | preset row in `cordis.patch.yml` + persona section | A preset must exist *before* profile activation, so it is generated, not registered at runtime. The agent body becomes the persona prefix; its `tools:` list becomes row grants. |
+| `agents/<name>.md` | preset row in `cordis.patch.yml` + persona section | A preset must exist *before* profile activation, so it is generated, not registered at runtime. The agent body becomes the persona prefix; its `tools:` list becomes row grants; its `skills:` list becomes the preset provider's filter. |
 | `hooks` in `.claude-plugin/plugin.json` | `tools/pre-execute` policy + agent/session listeners | `pre-execute` is a `waterfall` the tool pipeline **awaits**, so a hook can answer `deny`. `ctx.tools.guard` is synchronous and cannot. Other events map to `agent/created`, `agent/inbox/inserted`, `session/event`, `agent/turn-stopping`, `agent/disposed`. |
 | `.mcp.json` | `@deepseek-ai/dsh-mcp-client` rows | An opt-in server (`salesforce-headless-360`) is a preset row whose config decides, because a profile row's config is frozen at mount. |
 | `.claude-plugin/plugin.json#userConfig` | bundle `Config` | Same keys and the same value sets; enum violations raise through the Standard Schema `~standard` contract. |
+
+A preset's `skill-provider` row carries the agent's `skills:` list, so that
+preset publishes only those skills; the host row still publishes the full
+bundle catalog.
 
 ## Layout
 
@@ -124,8 +128,6 @@ Staging needs npm ≥ 11.15.0 on Node ≥ 22.14.0.
 
 ## Known gaps
 
-- **Per-agent skill filters.** `agents/*.md` may declare `skills:`; a DSH preset
-  has no per-agent skill filter, so every skill of the bundle is visible.
 - **Painting.** Claude Code paintings (`welcome`, `status`, `org`, `project`,
   `discover`) are host rendering; DSH has none, so the pilot runs the upstream
   painter in-process and prepends its text to the command turn.

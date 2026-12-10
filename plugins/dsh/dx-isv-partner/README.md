@@ -4,8 +4,8 @@
 
 Converts the **Salesforce ISV and Partner Operations** Claude Code plugin into a DSH plugin bundle: the same
 skills, commands, agents and hooks, published through DSH services instead of a
-Claude Code plugin directory. Nothing upstream is copied; the bundle reads it
-in place, so an upstream edit reaches DSH without a rebuild.
+Claude Code plugin directory. The bundle ships a generated snapshot of the
+upstream resources in `plugin/`; rerun the generator after an upstream edit.
 
 ## What the bundle publishes
 

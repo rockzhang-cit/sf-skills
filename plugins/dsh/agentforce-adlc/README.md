@@ -4,8 +4,8 @@
 
 Converts the **Agentforce ADLC** Claude Code plugin into a DSH plugin bundle: the same
 skills, commands, agents and hooks, published through DSH services instead of a
-Claude Code plugin directory. Nothing upstream is copied; the bundle reads it
-in place, so an upstream edit reaches DSH without a rebuild.
+Claude Code plugin directory. The bundle ships a generated snapshot of the
+upstream resources in `plugin/`; rerun the generator after an upstream edit.
 
 ## What the bundle publishes
 
@@ -18,8 +18,8 @@ in place, so an upstream edit reaches DSH without a rebuild.
 ## Capabilities DSH receives differently
 
 - **hooks**: 2 event(s) in plugin.json: PreToolUse hooks become tools/pre-execute policy, other events become agent/session listeners.
-- **hooks**: shared/hooks/*.py are agent helper scripts, not hook declarations: not converted.
-- **agents**: agents/adlc-author.md declares `skills: agentforce-generate`: DSH presets have no per-agent skill filter, so the whole bundle's skills are visible.
+- **hooks**: shared/hooks/*.py are helper scripts copied into the snapshot; they run only when a converted hook command names them.
+- **agents**: agents/adlc-author.md declares `skills: agentforce-generate`: the preset's skill-provider row carries that list, so the preset publishes only those skills.
 
 ## Install
 

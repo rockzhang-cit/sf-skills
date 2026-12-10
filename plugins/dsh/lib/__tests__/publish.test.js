@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { bundleManifest } from '../../tools/dsh-convert/generate.mjs'
+import { bundleManifest, providerRow } from '../../tools/dsh-convert/generate.mjs'
 import { GENERATOR, bundleManifests, currentVersions } from '../../tools/release-version.mjs'
 
 const root = join(import.meta.dirname, '..', '..')
@@ -175,6 +175,40 @@ test('generated preset personas speak DSH, not Claude Code', () => {
       `${entry.name} still claims the preset auto-activates`,
     )
   }
+})
+
+test('every generated bundle ships and exports an icon', () => {
+  const dirs = readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, 'package.json')))
+  for (const entry of dirs) {
+    const dir = join(root, entry.name)
+    assert.ok(existsSync(join(dir, 'icon.svg')), `${entry.name} has no icon.svg`)
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+    assert.equal(manifest.exports?.['./icon'], './icon.svg', `${entry.name} does not export ./icon`)
+    assert.ok(manifest.files?.includes('icon.svg'), `${entry.name} does not ship icon.svg`)
+  }
+})
+
+test('generated READMEs describe the snapshot, not in-place reads', () => {
+  const dirs = readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, 'package.json')))
+  for (const entry of dirs) {
+    const readme = join(root, entry.name, 'README.md')
+    if (!existsSync(readme)) continue
+    const text = readFileSync(readme, 'utf8')
+    assert.doesNotMatch(text, /Nothing upstream is copied/u, `${entry.name} still claims in-place reads`)
+    assert.match(text, /snapshot/u, `${entry.name} does not mention the snapshot`)
+  }
+})
+
+test('a preset provider carries the agent skill filter', () => {
+  assert.deepEqual(providerRow({ pkg: '@x/y' }, { skills: ['a', 'b'] }).config, { skills: ['a', 'b'] })
+  assert.deepEqual(providerRow({ pkg: '@x/y' }, {}).config, {})
+})
+
+test('agent presets carry their skill filters', () => {
+  const patch = readFileSync(join(root, 'agentforce-adlc', 'cordis.patch.yml'), 'utf8')
+  assert.match(patch, /skills:[\s\S]{0,160}agentforce-generate/u)
 })
 
 test('every bundle points npm at the repo that runs the release workflow', () => {
