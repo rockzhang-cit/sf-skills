@@ -140,3 +140,49 @@ test('a command that is not a deploy is left alone', () => {
   })
   assert.deepEqual(response, { continue: true })
 })
+
+test('a bundle without sf_shim.py still reads a literal --target-org', () => {
+  // The generator copies the shared `lib/` into every bundle, so a bundle whose
+  // upstream declares no PreToolUse hook still carries this gate. Bundled with
+  // the parse, the missing `sf_shim` import answered "unresolved" — the value an
+  // ambiguous flag also produces — and the gate denied every deploy while
+  // telling the user to fix an argument that was already correct.
+  const empty = join(import.meta.dirname, '..', '..', 'lib', 'no-such-shim-here')
+  for (const [command, expected] of [
+    ['sf project deploy start -o chatdev', 'allow'],
+    ['sf project deploy start --target-org chatdev', 'allow'],
+    ['sf project delete source -o chatdev', 'allow'],
+  ]) {
+    const response = decideProdCheck({
+      payload: shell(command),
+      commandString: command,
+      scriptDir: empty,
+      matched: false,
+      targetSet: false,
+      runSf: stubSf(SANDBOX_LIST),
+    })
+    assert.equal(response.continue, true, `${command} was denied without sf_shim: ${JSON.stringify(response)}`)
+    assert.equal(response.hookSpecificOutput?.permissionDecision, undefined)
+    assert.equal(expected, 'allow')
+  }
+})
+
+test('without sf_shim.py a production-looking org is still denied', () => {
+  const empty = join(import.meta.dirname, '..', '..', 'lib', 'no-such-shim-here')
+  // The org list has to name the same alias the command passes, or the
+  // classifier reports `unknown` and every bucket allows — which is a fact
+  // about the fixture, not about the fallback under test.
+  const prod = JSON.stringify({
+    result: { nonScratchOrgs: [{ alias: 'prod', username: 'prod@example.com', instanceUrl: 'https://na1.salesforce.com' }] },
+  })
+  const command = 'sf project deploy start -o prod'
+  const response = decideProdCheck({
+    payload: shell(command),
+    commandString: command,
+    scriptDir: empty,
+    matched: false,
+    targetSet: false,
+    runSf: stubSf(prod),
+  })
+  assert.equal(response.hookSpecificOutput?.permissionDecision, 'deny')
+})

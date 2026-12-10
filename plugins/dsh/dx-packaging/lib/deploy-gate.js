@@ -311,11 +311,20 @@ print('true' if matched else 'false')
 
 /** Whether every deploy call carries an inline production confirmation. */
 const INLINE_CONFIRMATION_SOURCE = String.raw`
-import json, sys
+import json, re, sys
 try:
     cmd = json.loads(sys.argv[1]).get('tool_input', {}).get('command', '') or ''
     sys.path.insert(0, sys.argv[2])
-    from sf_shim import inline_prod_confirmation, mutation_verb, scan_sf
+    # Same split as EXTRACT_TARGET_SOURCE: a bundle without sf_shim.py must not
+    # read a bare deploy as "no inline confirmation", which asks the user to
+    # confirm a production deploy that was never a production deploy.
+    try:
+        from sf_shim import inline_prod_confirmation, mutation_verb, scan_sf
+    except ImportError:
+        deploy = re.search(r'\bsf\s+project\s+deploy\s+(?:start|quick)\b', cmd)
+        print('false' if deploy is None else
+              ('true' if re.search(r'CONFIRM_PROD=1|--I-CONFIRM-PROD', cmd) else 'false'))
+        sys.exit(0)
     calls = [c for c in scan_sf(cmd, heredoc_bodies='scan').calls
              if mutation_verb(c.argv) in ('deploy-start', 'deploy-quick')]
     print('true' if calls and all(inline_prod_confirmation(c) for c in calls) else 'false')
@@ -330,7 +339,28 @@ unresolved, multiple = sys.argv[3], sys.argv[5]
 try:
     cmd = json.loads(sys.argv[1]).get('tool_input', {}).get('command', '') or ''
     sys.path.insert(0, sys.argv[2])
-    from sf_shim import mutation_verb, scan_sf, target_orgs
+    # The import is separated from the parse on purpose. Bundled with it, a
+    # bundle that ships this gate without sf_shim.py answered "unresolved" for
+    # every command — the same value an ambiguous --target-org produces — so
+    # the gate denied every deploy and told the user to fix an argument that
+    # was correct. Missing sf_shim is a different fact from an unreadable one.
+    try:
+        from sf_shim import mutation_verb, scan_sf, target_orgs
+        have_shim = True
+    except ImportError:
+        have_shim = False
+    if not have_shim:
+        # The simple spellings are still decidable without the parser: a
+        # literal -o/--target-org after the subcommand. Only a command this
+        # cannot read is unresolved, which is what the sentinel is for.
+        verb = re.search(r'\bsf\s+project\s+(deploy\s+(?:start|quick)|delete)\b', cmd)
+        if verb is None:
+            print(''); sys.exit(0)
+        m = (re.search(r'(?:^|\s)--target-org[= ](\S+)', cmd)
+             or re.search(r'(?:^|\s)-o[= ](\S+)', cmd))
+        if m is None:
+            print(''); sys.exit(0)
+        print(m.group(1).strip('"').strip("'")); sys.exit(0)
     wanted = ('delete',) if sys.argv[4] == 'destructive' else ('deploy-start', 'deploy-quick')
     scan = scan_sf(cmd, heredoc_bodies='scan')
     calls = ([c for c in scan.calls if mutation_verb(c.argv) in wanted]
