@@ -267,3 +267,5 @@ validation_results.json
 dev/
 *-test-report.md
 dsh-mcp-session-cwd-discussion.md
+# The parity audit is a working note; its findings are tracked separately.
+docs/dsh/2026-12-10-salesforce-development-parity-audit.md

@@ -286,6 +286,21 @@ export function dshBody(body) {
 }
 
 /**
+ * Rewrite the upstream agent description for DSH.
+ *
+ * Claude Code selects the subagent automatically in a Salesforce project; a DSH
+ * preset is chosen from the roster. Keep the rest of the description.
+ * @param description - the upstream description.
+ * @returns the DSH description.
+ */
+export function dshDescription(description) {
+  return String(description ?? '').replace(
+    /Activates automatically in Salesforce projects/giu,
+    'Select this preset in a Salesforce project',
+  )
+}
+
+/**
  * A preset definition for one agent.
  *
  * The id is prefixed with the bundle name so two converted plugins never claim
@@ -300,7 +315,7 @@ export function presetDefinition(agent, options = {}) {
   return {
     id: `${options.prefix ?? 'agent'}-${agent.name}`,
     name: agent.name,
-    description: agent.description,
+    description: dshDescription(agent.description),
     order: 900,
     plugins,
   }

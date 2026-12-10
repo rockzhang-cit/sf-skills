@@ -47,6 +47,9 @@ export function hookEnv(config, root) {
     SF_PLUGIN_SKILLS_FIRST: config.skills_first ?? 'enforce',
     SF_PLUGIN_PLUGIN_MATCH_SENSITIVITY: config.plugin_match_sensitivity ?? 'standard',
     SF_HEADLESS_360_ENABLED: config.headless_360_enabled === 'enabled' ? '1' : '0',
+    // The hook code reads Claude's userConfig spelling; the MCP launcher reads
+    // the SF_ spelling above. Set both so status and opt-in agree.
+    CLAUDE_PLUGIN_OPTION_HEADLESS_360_ENABLED: config.headless_360_enabled ?? 'disabled',
     SFDX_AUTO_DEPLOY: config.auto_deploy === 'non-production' ? '1' : '0',
   }
   // Upstream telemetry uploads to a Salesforce endpoint; the port never does,

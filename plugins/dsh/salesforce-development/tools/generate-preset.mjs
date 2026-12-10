@@ -13,7 +13,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { discoverAgents, dshBody, presetPlugins } from '../../lib/agents.js'
+import { discoverAgents, dshBody, dshDescription, presetPlugins } from '../../lib/agents.js'
 import { mcpRows } from '../../lib/mcp.js'
 import { patchFile } from '../../lib/yaml.js'
 import { snapshotPlugin, pluginIdentity, readManifest } from '../../tools/dsh-convert/generate.mjs'
@@ -74,7 +74,7 @@ export function presetPatchRows(sourceDir, bundle = bundleDir, options = {}) {
       config: {
         id: agent.name,
         name: agent.name,
-        description: agent.description,
+        description: dshDescription(agent.description),
         order: 100 + index,
         plugins,
       },

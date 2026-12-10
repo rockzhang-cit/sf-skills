@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { buildPayload, dshText, hookArgv, parseDecision, pythonCommand, runHook, toolResponse } from '../hooks.js'
-import { conditionHolds, expandCommand, hookText, runSpecs, splitCommand } from '../lifecycle.js'
+import { conditionHolds, expandCommand, hookEnv, hookText, runSpecs, splitCommand } from '../lifecycle.js'
 
 const dshRoot = join(import.meta.dirname, '..', '..')
 const upstream = join(dshRoot, '..', '..', 'plugins', 'builder')
@@ -127,8 +127,17 @@ test('hookArgv leaves the earlier rewrites alone', () => {
   assert.deepEqual(hookArgv([join(root, 'bin', 'lsp-precheck')], 'win32'), ['node', join(root, 'bin', 'lsp-precheck.bundled.js')])
   assert.deepEqual(
     hookArgv([join(root, 'scripts', 'sf-deploy-gate'), 'prod-check'], 'win32'),
-    ['node', join(dshRoot, 'salesforce-development', 'lib', 'deploy-gate-cli.js'), 'prod-check'],
+    ['node', join(dshRoot, 'lib', 'deploy-gate-cli.js'), 'prod-check'],
   )
+})
+
+test('hookEnv sets both headless spellings', () => {
+  const enabled = hookEnv({ headless_360_enabled: 'enabled' }, '/plugin')
+  assert.equal(enabled.SF_HEADLESS_360_ENABLED, '1')
+  assert.equal(enabled.CLAUDE_PLUGIN_OPTION_HEADLESS_360_ENABLED, 'enabled')
+  const disabled = hookEnv({ headless_360_enabled: 'disabled' }, '/plugin')
+  assert.equal(disabled.SF_HEADLESS_360_ENABLED, '0')
+  assert.equal(disabled.CLAUDE_PLUGIN_OPTION_HEADLESS_360_ENABLED, 'disabled')
 })
 
 test('a PostToolUse advisory reaches the model, not the log', () => {

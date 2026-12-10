@@ -14,7 +14,7 @@
       config:
         id: salesforce-dev
         name: salesforce-dev
-        description: "Primary Salesforce development agent. Activates automatically in Salesforce projects (sfdx-project.json present). Routes requests through skills, then SF CLI, then direct API as a last resort."
+        description: "Primary Salesforce development agent. Select this preset in a Salesforce project (sfdx-project.json present). Routes requests through skills, then SF CLI, then direct API as a last resort."
         order: 100
         plugins:
           - id: persona

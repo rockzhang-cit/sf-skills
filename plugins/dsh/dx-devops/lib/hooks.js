@@ -12,6 +12,7 @@
 
 import { spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /** Default budget for one hook; covers a cold Python start on Windows. */
 export const HOOK_TIMEOUT_MS = 20_000
@@ -243,13 +244,11 @@ export function hookArgv(argv, platform) {
   // as "no decision", so a production deploy is allowed. The bundle ships the
   // same gate in Node (`lib/deploy-gate-cli.js`, beside the other shared
   // modules), which calls the very `sf_shim.py` helpers the Bash version calls.
-  if (/[\\/]plugin[\\/]scripts[\\/]sf-deploy-gate$/u.test(script)) {
-    // `script` is `<pkg>/plugin/scripts/sf-deploy-gate`; the bundle keeps
-    // `deploy-gate-cli.js` at the package root's `lib/`. Climbing three levels
-    // reaches that root, and `join` keeps the separator platform-native —
-    // a hard-coded `/lib/` left a mixed-separator path that `existsSync`
-    // accepts on Windows and rejects everywhere else.
-    const driver = join(dirname(dirname(dirname(script))), 'lib', 'deploy-gate-cli.js')
+  // Resolve the driver beside this module: the script may live under
+  // `plugin/scripts` (packaged) or `scripts` (a `sourceDir` pointing at
+  // `plugins/builder`), and only the module knows where its own lib is.
+  if (/[\\/]sf-deploy-gate$/u.test(script)) {
+    const driver = fileURLToPath(new URL('./deploy-gate-cli.js', import.meta.url))
     return ['node', driver, ...rest]
   }
   // Upstream spells its Python hooks `python3 "<root>/x.py"`. On Windows that

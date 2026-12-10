@@ -266,5 +266,7 @@ test('the generated preset persona speaks DSH, not Claude Code', () => {
   const patch = readFileSync(join(source, '..', 'cordis.patch.yml'), 'utf8')
   assert.doesNotMatch(patch, /inside Claude Code/u)
   assert.match(patch, /inside DeepSeek Harness \(DSH\)/u)
+  assert.doesNotMatch(patch, /Activates automatically/u)
+  assert.match(patch, /Select this preset in a Salesforce project/u)
 })
 

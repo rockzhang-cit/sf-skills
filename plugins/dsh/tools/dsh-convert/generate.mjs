@@ -24,7 +24,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { discoverAgents, dshBody, presetPlugins, personaSection } from '../../lib/agents.js'
+import { discoverAgents, dshBody, dshDescription, presetPlugins, personaSection } from '../../lib/agents.js'
 import { discoverCommands } from '../../lib/commands.js'
 import { mcpRows } from '../../lib/mcp.js'
 import { patchFile } from '../../lib/yaml.js'
@@ -505,7 +505,7 @@ export function renderPatch(pluginDir, manifest, identity, options = {}) {
     config: {
       id: agent.name,
       name: agent.name,
-      description: agent.description,
+      description: dshDescription(agent.description),
       order: 900 + index,
       plugins: presetPlugins({ ...agent, body: dshBody(agent.body) }, { rows: [...mcp, providerRow(identity)].map(row => ({ ...row, id: `${agent.name}-${row.id}` })) }).plugins,
     },

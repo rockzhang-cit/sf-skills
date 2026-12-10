@@ -126,9 +126,19 @@ Staging needs npm ≥ 11.15.0 on Node ≥ 22.14.0.
 
 - **Per-agent skill filters.** `agents/*.md` may declare `skills:`; a DSH preset
   has no per-agent skill filter, so every skill of the bundle is visible.
-- **Painting.** Claude Code paintings (`welcome`, `status`, `discover`) are host
-  rendering; DSH has none, so the pilot runs the upstream script in-process and
-  returns its text.
+- **Painting.** Claude Code paintings (`welcome`, `status`, `org`, `project`,
+  `discover`) are host rendering; DSH has none, so the pilot runs the upstream
+  painter in-process and prepends its text to the command turn.
+- **H360 opt-in is generation-time.** The preset carries the Headless 360 MCP
+  row only when `generate-preset.mjs --headless-360` runs; changing
+  `headless_360_enabled` alone does not mount it, because a row's config is
+  frozen at mount. Rerun the generator and reload.
+- **Plugin recommendations read the host's installed-plugin state.** The
+  upstream install flow targets Claude Code/Codex and is disabled in DSH; use
+  `plugin_manager` to install bundles.
+- **Claude-only matchers.** `PowerShell` and `AskUserQuestion` matcher groups
+  have no separate DSH spelling; shell hooks are covered by the `Bash` group,
+  and the ask-question bridge is inert because the install flow is disabled.
 - **`hooks/codex-hooks.json`.** These target Codex, not Claude Code, and are not
   converted.
 - **`shared/hooks/*.py`.** Agentforce helper scripts, not hook declarations.

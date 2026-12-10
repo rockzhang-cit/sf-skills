@@ -163,10 +163,16 @@ test('generated preset personas speak DSH, not Claude Code', () => {
   for (const entry of dirs) {
     const patch = join(root, entry.name, 'cordis.patch.yml')
     if (!existsSync(patch)) continue
+    const text = readFileSync(patch, 'utf8')
     assert.doesNotMatch(
-      readFileSync(patch, 'utf8'),
+      text,
       /inside Claude Code/u,
       `${entry.name} still says inside Claude Code`,
+    )
+    assert.doesNotMatch(
+      text,
+      /Activates automatically/u,
+      `${entry.name} still claims the preset auto-activates`,
     )
   }
 })

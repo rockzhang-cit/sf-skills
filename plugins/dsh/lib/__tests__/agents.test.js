@@ -6,7 +6,7 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { discoverAgents, splitAgentFile, agentTools, toolRowConfigs, presetPlugins } from '../agents.js'
+import { discoverAgents, dshDescription, splitAgentFile, agentTools, toolRowConfigs, presetPlugins } from '../agents.js'
 
 const UPSTREAM = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..', 'builder', 'salesforce-development')
 
@@ -14,6 +14,13 @@ test('splitAgentFile separates frontmatter fields from the body', () => {
   const { fields, body } = splitAgentFile('---\nname: x\ndescription: d\ntools: Read, Write\n---\n\nBody text.\n')
   assert.deepEqual(fields, { name: 'x', description: 'd', tools: 'Read, Write' })
   assert.equal(body, 'Body text.')
+})
+
+test('dshDescription replaces the auto-activation claim', () => {
+  assert.equal(
+    dshDescription('Primary agent. Activates automatically in Salesforce projects (sfdx-project.json present).'),
+    'Primary agent. Select this preset in a Salesforce project (sfdx-project.json present).',
+  )
 })
 
 test('agentTools maps Claude Code names onto DSH tool names', () => {
