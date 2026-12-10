@@ -136,9 +136,11 @@ Staging needs npm ≥ 11.15.0 on Node ≥ 22.14.0.
 - **Plugin recommendations read the host's installed-plugin state.** The
   upstream install flow targets Claude Code/Codex and is disabled in DSH; use
   `plugin_manager` to install bundles.
-- **Claude-only matchers.** `PowerShell` and `AskUserQuestion` matcher groups
-  have no separate DSH spelling; shell hooks are covered by the `Bash` group,
-  and the ask-question bridge is inert because the install flow is disabled.
+- **AskUserQuestion matcher.** DSH has no separate spelling for it, and its
+  `post-ask-question` bridge only advances the upstream plugin-install flow,
+  which DSH disables. The upstream `PowerShell` group is matched from the native
+  `pwsh` spelling; a hook declared by both the Bash and PowerShell groups runs
+  once.
 - **`hooks/codex-hooks.json`.** These target Codex, not Claude Code, and are not
   converted.
 - **`shared/hooks/*.py`.** Agentforce helper scripts, not hook declarations.

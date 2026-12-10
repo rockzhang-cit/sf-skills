@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { buildPayload, dshText, hookArgv, parseDecision, pythonCommand, runHook, toolResponse } from '../hooks.js'
-import { conditionHolds, expandCommand, hookEnv, hookText, runSpecs, splitCommand } from '../lifecycle.js'
+import { conditionHolds, expandCommand, hookEnv, hookText, matcherAdmits, runSpecs, splitCommand } from '../lifecycle.js'
 
 const dshRoot = join(import.meta.dirname, '..', '..')
 const upstream = join(dshRoot, '..', '..', 'plugins', 'builder')
@@ -129,6 +129,14 @@ test('hookArgv leaves the earlier rewrites alone', () => {
     hookArgv([join(root, 'scripts', 'sf-deploy-gate'), 'prod-check'], 'win32'),
     ['node', join(dshRoot, 'lib', 'deploy-gate-cli.js'), 'prod-check'],
   )
+})
+
+test('matcherAdmits maps the native pwsh spelling onto PowerShell', () => {
+  assert.equal(matcherAdmits('PowerShell', 'Bash', 'pwsh'), true)
+  assert.equal(matcherAdmits('PowerShell', 'Bash', 'powershell'), true)
+  assert.equal(matcherAdmits('PowerShell', 'Bash', 'bash'), false)
+  assert.equal(matcherAdmits('Bash', 'Bash', 'pwsh'), true)
+  assert.equal(matcherAdmits('Edit|Write|MultiEdit', 'Edit', 'edit'), true)
 })
 
 test('hookEnv sets both headless spellings', () => {

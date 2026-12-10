@@ -208,7 +208,8 @@ export function applyPreToolUseGuards(ctx, options) {
   }
 
   const policy = async execution => {
-    const toolName = claudeToolName(execution?.name ?? '')
+    const nativeName = String(execution?.name ?? '').toLowerCase()
+    const toolName = claudeToolName(nativeName)
     const input = isObject(execution?.arguments) ? execution.arguments : {}
     const command = shellCommand(toolName, input)
     const filePath = typeof input.file_path === 'string' ? input.file_path
@@ -222,8 +223,19 @@ export function applyPreToolUseGuards(ctx, options) {
         reason: 'DSH manages plugins with plugin_manager. The upstream plugin-install flow targets Claude Code/Codex and is disabled in this session.',
       }
     }
-    const applicable = specs.filter(spec => matcherAdmits(spec.matcher, toolName)
+    const matched = specs.filter(spec => matcherAdmits(spec.matcher, toolName, nativeName)
       && conditionHolds(spec.condition, toolName, command, filePath))
+    // The same program is often declared for several conditions (verify-org for
+    // deploy and delete, skills-first-advisory for many commands, the
+    // PowerShell twin of the Bash advisory). It reads the actual call from
+    // stdin, so one run covers them all.
+    const applicable = []
+    const seen = new Set()
+    for (const spec of matched) {
+      if (seen.has(spec.command)) continue
+      seen.add(spec.command)
+      applicable.push(spec)
+    }
     if (applicable.length === 0) return { kind: 'allow' }
 
     const payload = buildPayload({

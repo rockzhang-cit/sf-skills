@@ -226,7 +226,8 @@ export function applyLifecycle(ctx, options) {
       if (event?.type !== 'tool/result') return
       const call = calls.get(data.message?.callId ?? data.message?.toolCallId)
       if (call === undefined) return
-      const toolName = claudeToolName(call.name)
+      const nativeName = String(call.name ?? '').toLowerCase()
+      const toolName = claudeToolName(nativeName)
       let input = {}
       try {
         input = call.args === undefined || call.args === '' ? {} : JSON.parse(call.args)
@@ -238,8 +239,17 @@ export function applyLifecycle(ctx, options) {
       if (list.length === 0) return
       const filePath = typeof input?.file_path === 'string' ? input.file_path
         : typeof input?.filePath === 'string' ? input.filePath : ''
-      const eligible = list.filter(spec => matcherAdmits(spec.matcher, toolName)
+      const matched = list.filter(spec => matcherAdmits(spec.matcher, toolName, nativeName)
         && conditionHolds(spec.condition, toolName, input?.command, filePath))
+      // One program may be declared for Edit, Write and MultiEdit; DSH maps all
+      // of them to Edit, so the same command would otherwise run three times.
+      const eligible = []
+      const seen = new Set()
+      for (const spec of matched) {
+        if (seen.has(spec.command)) continue
+        seen.add(spec.command)
+        eligible.push(spec)
+      }
       if (eligible.length === 0) return
       const agent = ctx.agents?.get?.(sessionId)
       const payload = lifecyclePayload(failed ? 'PostToolUseFailure' : 'PostToolUse', {

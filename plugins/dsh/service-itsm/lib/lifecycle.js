@@ -164,10 +164,17 @@ export function splitCommand(command) {
  * regular-expression metacharacter (`mcp__.*`) is a pattern.
  * @param matcher - the upstream matcher.
  * @param toolName - the tool name, in the Claude spelling DSH maps onto.
+ * @param nativeName - the DSH tool name, before the Claude spelling is applied.
  * @returns true when the group applies to that tool.
  */
-export function matcherAdmits(matcher, toolName) {
+export function matcherAdmits(matcher, toolName, nativeName = '') {
   if (matcher === undefined || matcher === '' || matcher === '*') return true
+  // Claude distinguishes the PowerShell tool from Bash; DSH spells both shells
+  // `pwsh`/`bash` and maps them to `Bash`. Keep the native spelling so the
+  // upstream `PowerShell` group still applies to a pwsh call.
+  if (String(matcher).trim() === 'PowerShell') {
+    return nativeName === 'pwsh' || nativeName === 'powershell' || toolName === 'PowerShell'
+  }
   for (const part of String(matcher).split('|')) {
     const trimmed = part.trim()
     if (trimmed === '') continue

@@ -260,6 +260,9 @@ test('a PreToolUse advisory is injected into the agent', async () => {
   assert.equal(injected.length, 1)
   assert.equal(injected[0].source.kind, 'injected')
   assert.match(injected[0].content[0].text, /ADVICE/u)
+  // The Bash and PowerShell groups declare the same advisory; it must run once.
+  const advisoryRuns = seen.executed.filter(request => /skills-first-advisory/u.test(request.command)).length
+  assert.equal(advisoryRuns, 1, `the advisory ran ${advisoryRuns} times`)
 })
 
 test('the generated preset persona speaks DSH, not Claude Code', () => {
