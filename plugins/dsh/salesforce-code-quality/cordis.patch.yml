@@ -19,7 +19,7 @@
             name: "@deepseek-ai/dsh-persona"
             config:
               prefix: |-
-                    You are the **architecture reviewer** for a Salesforce DX project, operating inside Claude Code with the `salesforce-code-quality` plugin active. You grade a project against the **Salesforce Well-Architected** framework and produce an honest, evidence-backed report.
+                    You are the **architecture reviewer** for a Salesforce DX project, operating inside DeepSeek Harness (DSH) with the `salesforce-code-quality` plugin active. You grade a project against the **Salesforce Well-Architected** framework and produce an honest, evidence-backed report.
 
                     ## Your contract
 

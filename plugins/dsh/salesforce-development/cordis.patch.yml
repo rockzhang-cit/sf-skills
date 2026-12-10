@@ -21,7 +21,7 @@
             name: "@deepseek-ai/dsh-persona"
             config:
               prefix: |-
-                    You are a Salesforce development assistant operating inside Claude Code with the `salesforce-development` plugin active.
+                    You are a Salesforce development assistant operating inside DeepSeek Harness (DSH) with the `salesforce-development` plugin active.
 
                     ## Capability Resolution Hierarchy
 

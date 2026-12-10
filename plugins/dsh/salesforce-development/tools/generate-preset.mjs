@@ -13,7 +13,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { discoverAgents, presetPlugins } from '../../lib/agents.js'
+import { discoverAgents, dshBody, presetPlugins } from '../../lib/agents.js'
 import { mcpRows } from '../../lib/mcp.js'
 import { patchFile } from '../../lib/yaml.js'
 import { snapshotPlugin, pluginIdentity, readManifest } from '../../tools/dsh-convert/generate.mjs'
@@ -58,7 +58,10 @@ export function presetPatchRows(sourceDir, bundle = bundleDir, options = {}) {
     .filter(row => !row.id.endsWith('-headless-360') || mcp.headless_360_enabled === 'enabled')
   const unmapped = []
   const rows = agents.map((agent, index) => {
-    const { plugins, unmapped: missing } = presetPlugins(agent, {
+    // The preset persona is the whole system prompt of that agent; rewrite the
+    // upstream "inside Claude Code" opening before it reaches DSH.
+    const rewritten = { ...agent, body: dshBody(agent.body) }
+    const { plugins, unmapped: missing } = presetPlugins(rewritten, {
       rows: [
         ...mcpRowList,
         { id: 'skill-provider', name: identity.pkg, config: mcp },

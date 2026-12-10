@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Config, DEFAULT_CONFIG, apply, submitPrompt, upstreamDir } from '../index.js'
 
@@ -223,5 +223,48 @@ test('submitPrompt prefers followup, then steer, then inject', () => {
   assert.deepEqual(order, ['followup', 'steer'])
   submitPrompt({ inject: agent.inject }, 'x')
   assert.deepEqual(order, ['followup', 'steer', 'inject'])
+})
+
+test('the upstream plugin-install flow is denied in DSH', async () => {
+  const { ctx, seen } = host()
+  apply(ctx, {})
+  const policy = seen.listeners.get('tools/pre-execute')
+  const decision = await policy({
+    name: 'pwsh',
+    arguments: { command: 'py -3 "C:/x/scripts/sf_context.py" plugin-install demo --accept-proposed' },
+    agent: { session: { id: 's', header: { cwd: process.cwd() } } },
+  })
+  assert.equal(decision.kind, 'deny')
+  assert.match(decision.reason, /plugin_manager/u)
+  assert.equal(seen.executed.length, 0)
+})
+
+test('a PreToolUse advisory is injected into the agent', async () => {
+  const { ctx, seen } = host({
+    shell: () => ({
+      exitCode: 0,
+      timedOut: false,
+      stdout: { text: JSON.stringify({ hookSpecificOutput: { additionalContext: 'ADVICE' } }) },
+      stderr: { text: '' },
+    }),
+  })
+  apply(ctx, {})
+  const policy = seen.listeners.get('tools/pre-execute')
+  const injected = []
+  const agent = {
+    inject: message => injected.push(message),
+    session: { id: 's', header: { cwd: process.cwd() } },
+  }
+  const decision = await policy({ name: 'pwsh', arguments: { command: 'sf apex run start' }, agent })
+  assert.equal(decision.kind, 'allow')
+  assert.equal(injected.length, 1)
+  assert.equal(injected[0].source.kind, 'injected')
+  assert.match(injected[0].content[0].text, /ADVICE/u)
+})
+
+test('the generated preset persona speaks DSH, not Claude Code', () => {
+  const patch = readFileSync(join(source, '..', 'cordis.patch.yml'), 'utf8')
+  assert.doesNotMatch(patch, /inside Claude Code/u)
+  assert.match(patch, /inside DeepSeek Harness \(DSH\)/u)
 })
 

@@ -184,21 +184,60 @@ export function matcherAdmits(matcher, toolName) {
 /**
  * Whether a `PreToolUse`/`PostToolUse` hook's `if:` condition holds.
  *
- * Upstream uses `Bash(sf project deploy *)`. Only that form is evaluated; any
- * other condition is treated as holding, which keeps a hook running rather
- * than silently disabling it.
+ * Upstream writes two forms:
+ * - `Bash(sf project deploy *)`, a command prefix with `*` wildcards;
+ * - `Edit(force-app/**)` / `Write(...)` / `MultiEdit(...)`, a path glob.
+ * DSH maps every edit tool to `Edit`, so a `MultiEdit` condition applies to an
+ * `Edit` call. An unrecognised form still holds, which keeps a hook running
+ * rather than silently disabling it.
  * @param condition - the upstream `if` string.
  * @param toolName - the tool name in the Claude spelling.
  * @param command - the shell command, when the tool is a shell.
+ * @param filePath - the edited file, when the tool writes to one.
  * @returns true when the hook should run.
  */
-export function conditionHolds(condition, toolName, command) {
+export function conditionHolds(condition, toolName, command, filePath = '') {
   if (condition === undefined || condition === '') return true
-  const match = /^Bash\((.+)\)$/u.exec(String(condition).trim())
+  const match = /^([A-Za-z]+)\((.+)\)$/u.exec(String(condition).trim())
   if (match === null) return true
-  if (toolName !== 'Bash') return false
-  const pattern = match[1].trim().split('*').map(part => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('.*')
-  return new RegExp(pattern, 'u').test(String(command ?? ''))
+  const [, tool, rawPattern] = match
+  const pattern = rawPattern.trim()
+  if (tool === 'Bash') {
+    if (toolName !== 'Bash') return false
+    const parts = pattern.split('*').map(part => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'))
+    return new RegExp(parts.join('.*'), 'u').test(String(command ?? ''))
+  }
+  if (toolName !== tool && !(tool === 'MultiEdit' && toolName === 'Edit')) return false
+  if (filePath === '') return false
+  return globPattern(pattern).test(String(filePath).replace(/\\/gu, '/'))
+}
+
+/**
+ * Compile a path glob into a matcher that works for relative and absolute
+ * paths: `force-app/**` matches `force-app/main/x.cls` and
+ * `C:/project/force-app/main/x.cls`.
+ * @param pattern - the upstream glob, with `/` or `\` separators.
+ * @returns the matcher.
+ */
+function globPattern(pattern) {
+  const normalized = pattern.replace(/\\/gu, '/').replace(/^\.\//u, '')
+  let out = ''
+  for (let index = 0; index < normalized.length; index += 1) {
+    const char = normalized[index]
+    if (char === '*') {
+      if (normalized[index + 1] === '*') {
+        out += '.*'
+        index += 1
+      } else {
+        out += '[^/]*'
+      }
+    } else if (char === '?') {
+      out += '[^/]'
+    } else {
+      out += char.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+    }
+  }
+  return new RegExp(`(?:^|/)${out}$`, 'u')
 }
 
 /**

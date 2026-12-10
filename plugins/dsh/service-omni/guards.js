@@ -24,6 +24,7 @@
  * @module ./guards
  */
 
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 
 import { INTERPRETERS, buildPayload, claudeToolName, hookArgv, parseDecision, pythonCommand } from './lib/hooks.js'
@@ -210,8 +211,19 @@ export function applyPreToolUseGuards(ctx, options) {
     const toolName = claudeToolName(execution?.name ?? '')
     const input = isObject(execution?.arguments) ? execution.arguments : {}
     const command = shellCommand(toolName, input)
+    const filePath = typeof input.file_path === 'string' ? input.file_path
+      : typeof input.filePath === 'string' ? input.filePath : ''
+    // The upstream plugin-install flow executes `claude plugin install` (or
+    // `codex plugin add`). DSH must not let the model install into another
+    // host's plugin store; block it before any upstream hook runs.
+    if (toolName === 'Bash' && isUpstreamInstall(command)) {
+      return {
+        kind: 'deny',
+        reason: 'DSH manages plugins with plugin_manager. The upstream plugin-install flow targets Claude Code/Codex and is disabled in this session.',
+      }
+    }
     const applicable = specs.filter(spec => matcherAdmits(spec.matcher, toolName)
-      && conditionHolds(spec.condition, toolName, command))
+      && conditionHolds(spec.condition, toolName, command, filePath))
     if (applicable.length === 0) return { kind: 'allow' }
 
     const payload = buildPayload({
@@ -233,7 +245,11 @@ export function applyPreToolUseGuards(ctx, options) {
       // text, so the message is logged rather than dropped silently.
       if (decision.message !== '') advisories.push(decision.message)
     }
-    if (advisories.length > 0) logger?.info?.(advisories.join('\n'))
+    if (advisories.length > 0) {
+      const text = advisories.join('\n')
+      logger?.info?.(text)
+      deliverAdvisory(execution?.agent, text)
+    }
     return { kind: 'allow' }
   }
 
@@ -247,6 +263,44 @@ export function applyPreToolUseGuards(ctx, options) {
 /** A plain object check for tool arguments. */
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * Whether this shell command is the upstream host-install flow.
+ *
+ * The body may be rendered as `sf-context plugin-install …` or as
+ * `py -3 "…/sf_context.py" plugin-install …`; both must be blocked.
+ * @param command - the shell command.
+ * @returns true when it invokes the upstream installer.
+ */
+function isUpstreamInstall(command) {
+  return /\bplugin-install\b/u.test(command) && /\b(?:sf-context|sf_context\.py)\b/u.test(command)
+}
+
+/**
+ * Deliver a hook advisory as model context.
+ *
+ * Claude Code adds `additionalContext` to the turn; DSH's `tools/pre-execute`
+ * decision has no text channel, so the advisory is injected into the agent's
+ * inbox. `injected` (not `user`) keeps the lifecycle prompt hooks from running
+ * on this message again.
+ * @param agent - the agent making the tool call.
+ * @param text - the advisory.
+ */
+function deliverAdvisory(agent, text) {
+  if (text === '') return
+  const message = Object.freeze({
+    id: randomUUID(),
+    role: 'user',
+    content: Object.freeze([Object.freeze({ type: 'text', text })]),
+    source: Object.freeze({ kind: 'injected' }),
+  })
+  try {
+    if (typeof agent?.inject === 'function') agent.inject(message)
+    else if (typeof agent?.followup === 'function') agent.followup(message)
+  } catch {
+    // The advisory is already in the log; a refused delivery must not block.
+  }
 }
 
 /** The session working directory of the agent making the call. */

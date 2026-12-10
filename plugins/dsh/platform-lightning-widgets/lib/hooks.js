@@ -125,9 +125,11 @@ export function buildPayload(fields = {}) {
  * Three shapes are honoured, in the upstream's precedence order:
  * - `hookSpecificOutput.permissionDecision: 'deny'` with its reason;
  * - top-level `decision: 'block'` with `reason`;
- * - `systemMessage` / `continue: false`, which a lifecycle hook may use to
- *   speak to the user.
+ * - `systemMessage` / `output` / `hookSpecificOutput.additionalContext`,
+ *   the channels a hook uses to speak to the user or the model.
  *
+ * `additionalContext` is the advisory channel a `PreToolUse` hook uses to
+ * nudge the model (`skills-first-advisory`, `scaffold-gate`); it never blocks.
  * `output` is the advisory channel a `PostToolUse` hook uses to hand the model
  * what it computed — `post-tool-validate.py` answers a Write with the 165-point
  * SLDS score in exactly that field. It is not a decision, so it never blocks;
@@ -161,6 +163,9 @@ export function parseDecision(stdout) {
     decision.message = parsed.systemMessage.trim()
   } else if (typeof parsed.output === 'string' && parsed.output.trim() !== '') {
     decision.message = parsed.output.trim()
+  } else if (specific !== null && typeof specific === 'object'
+      && typeof specific.additionalContext === 'string' && specific.additionalContext.trim() !== '') {
+    decision.message = specific.additionalContext.trim()
   }
   if (parsed.continue === false) decision.stop = true
   return decision

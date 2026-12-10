@@ -71,9 +71,10 @@ test('one user prompt runs the prompt hook once and delivers once', async () => 
   feed[0].fn({ agent, message: { source: { kind: 'user' }, content: [{ type: 'text', text: 'welcome' }] } })
   await new Promise(resolve => setTimeout(resolve, 400))
 
-  // prompt-dispatch and its UserPromptExpansion twin share one registration.
-  assert.ok(seen.hookRuns <= 2, `the hook ran ${seen.hookRuns} times for one prompt`)
-  assert.ok(seen.deliveries <= 2, `delivered ${seen.deliveries} times for one prompt`)
+  // The two prompt events declare the same prompt-dispatch; the port collapses
+  // them so one user prompt runs the hook once.
+  assert.equal(seen.hookRuns, 1, `the hook ran ${seen.hookRuns} times for one prompt`)
+  assert.equal(seen.deliveries, 1, `delivered ${seen.deliveries} times for one prompt`)
   assert.ok(
     seen.kinds.every(kind => kind !== 'user'),
     'a delivered context message must not claim the user source, or it re-runs the prompt hooks',
@@ -91,4 +92,18 @@ test('a delivered message does not start a second hook run', async () => {
   feed.fn({ agent, message: { source: { kind: 'injected' }, content: [{ type: 'text', text: 'CTX' }] } })
   await new Promise(resolve => setTimeout(resolve, 200))
   assert.equal(seen.hookRuns, 0, 'an injected message must not run the prompt hooks')
+})
+
+test('SessionStart runs for compact and resume, not only startup', async () => {
+  const { applyLifecycle } = await import(pathToFileURL(join(bundle, 'lifecycle.js')).href)
+  const hooks = JSON.parse(readFileSync(join(source, '.claude-plugin', 'plugin.json'), 'utf8')).hooks
+  for (const startSource of ['startup', 'resume', 'compact']) {
+    const { ctx, agent, listeners, seen } = await host()
+    applyLifecycle(ctx, { source, config: {}, hooks, warn: () => {}, logger: {} })
+    const created = listeners.find(entry => entry.name === 'agent/created')
+    assert.equal(typeof created?.fn, 'function')
+    created.fn({ agent, source: startSource })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.ok(seen.hookRuns >= 1, `${startSource} ran no SessionStart hook`)
+  }
 })

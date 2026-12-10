@@ -126,6 +126,17 @@ test('a fallback prompt is delivered without a surface', async () => {
   assert.equal(sent[0], 'NO SURFACE')
 })
 
+test('a command override replaces the upstream body', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
+  command(root, 'plugin-install', 'description: Install.', 'UPSTREAM BODY.')
+  const sent = []
+  const definition = commandDefinition(readCommand(join(root, 'plugin-install.md')), (agent, text) => sent.push(text), undefined, {
+    overrides: { 'plugin-install': 'USE PLUGIN_MANAGER' },
+  })
+  definition.handler({ agent: 'a', rawInput: '', attachments: [], signal: new AbortController().signal })
+  assert.deepEqual(sent, ['USE PLUGIN_MANAGER'])
+})
+
 test('a failed paint still delivers the command body', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
   command(root, 'status', 'description: Status.', 'Body.')

@@ -199,11 +199,17 @@ export function discoverCommands(commandsDir, onSkip = () => {}) {
  * @param record - a record from {@link discoverCommands}.
  * @param submit - delivers one prompt to an agent: `(agent, text) => void`.
  * @param name - the registry name; the record's own name by default.
- * @param options - `{ root, paint }`: the plugin root and the surface provider.
+ * @param options - `{ root, paint, overrides }`: the plugin root, the surface
+ *   provider, and command-name replacements for bodies that target another host.
  * @returns the `CommandDefinition` for `ctx.commands.register`.
  */
 export function commandDefinition(record, submit, name = record.name, options = {}) {
+  const override = typeof options.overrides?.[record.name] === 'string' ? options.overrides[record.name] : undefined
   const deliver = (invocation, result) => {
+    if (override !== undefined) {
+      submit(invocation.agent, override)
+      return
+    }
     // A painter may return a bare surface (keep the upstream body) or
     // `{ surface, prompt }` when the body is host boilerplate that should not
     // be shown: the paint-table commands use a compact DSH instruction so the

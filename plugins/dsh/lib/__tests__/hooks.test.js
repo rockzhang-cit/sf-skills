@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { buildPayload, hookArgv, parseDecision, pythonCommand, runHook, toolResponse } from '../hooks.js'
-import { expandCommand, hookText, runSpecs, splitCommand } from '../lifecycle.js'
+import { conditionHolds, expandCommand, hookText, runSpecs, splitCommand } from '../lifecycle.js'
 
 const dshRoot = join(import.meta.dirname, '..', '..')
 const upstream = join(dshRoot, '..', '..', 'plugins', 'builder')
@@ -204,6 +204,23 @@ test('a deny still denies, with its reason', () => {
   }))
   assert.deepEqual(blocked, { deny: true, reason: 'production org', message: '', stop: false })
   assert.equal(parseDecision(JSON.stringify({ decision: 'block', reason: 'destructive' })).reason, 'destructive')
+})
+
+test('parseDecision reads a PreToolUse advisory from additionalContext', () => {
+  const decision = parseDecision(JSON.stringify({
+    hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'ADVICE' },
+  }))
+  assert.equal(decision.deny, false)
+  assert.equal(decision.message, 'ADVICE')
+})
+
+test('conditionHolds matches Bash prefixes and edit-path globs', () => {
+  assert.equal(conditionHolds('Bash(sf project deploy *)', 'Bash', 'sf project deploy start'), true)
+  assert.equal(conditionHolds('Bash(sf project deploy *)', 'Bash', 'sf org list'), false)
+  assert.equal(conditionHolds('Edit(force-app/**)', 'Edit', '', 'C:/p/force-app/main/x.cls'), true)
+  assert.equal(conditionHolds('Edit(force-app/**)', 'Edit', '', 'C:/p/src/other.cls'), false)
+  assert.equal(conditionHolds('MultiEdit(force-app/**)', 'Edit', '', 'force-app/main/x.cls'), true)
+  assert.equal(conditionHolds('Edit(force-app/**)', 'Read', '', 'force-app/main/x.cls'), false)
 })
 
 /**

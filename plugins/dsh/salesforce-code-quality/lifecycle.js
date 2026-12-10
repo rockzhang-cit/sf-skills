@@ -30,6 +30,25 @@ function specsFor(specs, event, extraEvents = []) {
 }
 
 /**
+ * Collapse the two prompt events' identical hooks into one run.
+ *
+ * DSH has no separate expansion event, so `prompt-dispatch` is declared on both
+ * UserPromptSubmit and UserPromptExpansion. Running both executes the same
+ * program twice for every prompt.
+ * @param specs - specs selected from both prompt events.
+ * @returns one spec per distinct matcher/condition/command.
+ */
+function dedupeSpecs(specs) {
+  const seen = new Set()
+  return specs.filter(spec => {
+    const key = `${spec.matcher}\u0000${spec.condition}\u0000${spec.command}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+/**
  * Build the `SessionStart`-shaped payload fields for one DSH source.
  * @param source - DSH's `SessionStartSource`.
  * @returns `{ source }` translated onto the Claude values the hooks branch on.
@@ -104,8 +123,15 @@ function agentCwd(agent) {
  */
 export function applyLifecycle(ctx, options) {
   const { source, config, hooks, warn, logger } = options
-  const specs = lifecycleSpecs(hooks, source)
-  if (specs.length === 0) return 0
+  const all = lifecycleSpecs(hooks, source)
+  if (all.length === 0) return 0
+  // DSH has no turn-failure event; the upstream StopFailure hooks are
+  // telemetry-only. Count only what actually gets a listener.
+  const unsupported = all.filter(spec => spec.event === 'StopFailure')
+  if (unsupported.length > 0) {
+    logger?.info?.(`${String(options.owner ?? 'lifecycle')}: ${unsupported.length} StopFailure hook(s) have no DSH event and are not mounted`)
+  }
+  const specs = all.filter(spec => spec.event !== 'StopFailure')
 
   const run = (list, payload, agent) => runSpecs(list, payload, {
     config,
@@ -124,9 +150,8 @@ export function applyLifecycle(ctx, options) {
     ctx.effect(() => ctx.on('agent/created', payload => {
       const agent = payload?.agent
       const startSource = sessionStartSource(payload?.source)
-      // `clear`/`compact` re-run the session; the upstream banner is for a
-      // fresh session only, which is what `startup` means here.
-      if (startSource !== 'startup') return
+      // Run for resume/compact too: the upstream script decides what to
+      // re-inject, and compact explicitly supports a context refresh.
       void run(onStart, lifecyclePayload('SessionStart', {
         cwd: agentCwd(agent),
         sessionId: String(agent?.session?.id ?? ''),
@@ -142,7 +167,7 @@ export function applyLifecycle(ctx, options) {
     logger?.info?.(`${String(options.owner ?? 'lifecycle')}: ${onStart.length} SessionStart hook(s) mounted`)
   }
 
-  const onPrompt = specsFor(specs, 'UserPromptSubmit', ['UserPromptExpansion'])
+  const onPrompt = dedupeSpecs(specsFor(specs, 'UserPromptSubmit', ['UserPromptExpansion']))
   if (onPrompt.length > 0 && typeof ctx.on === 'function') {
     // `deliverContext` feeds its output back into the inbox, so the listener it
     // sits on would re-enter forever. Two guards, because either alone has a
@@ -211,8 +236,10 @@ export function applyLifecycle(ctx, options) {
       const failed = data.message?.isError === true || data.error !== undefined
       const list = failed ? onToolFailure : onTool
       if (list.length === 0) return
+      const filePath = typeof input?.file_path === 'string' ? input.file_path
+        : typeof input?.filePath === 'string' ? input.filePath : ''
       const eligible = list.filter(spec => matcherAdmits(spec.matcher, toolName)
-        && conditionHolds(spec.condition, toolName, input?.command))
+        && conditionHolds(spec.condition, toolName, input?.command, filePath))
       if (eligible.length === 0) return
       const agent = ctx.agents?.get?.(sessionId)
       const payload = lifecyclePayload(failed ? 'PostToolUseFailure' : 'PostToolUse', {
@@ -270,7 +297,9 @@ export function applyLifecycle(ctx, options) {
     }))
   }
 
-  return specs.length
+  // PreToolUse is mounted by guards.js, and StopFailure has no DSH event; the
+  // return value is what this module actually registered a listener for.
+  return onStart.length + onPrompt.length + onTool.length + onToolFailure.length + onStop.length + onEnd.length
 }
 
 

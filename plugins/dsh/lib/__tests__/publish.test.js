@@ -157,6 +157,20 @@ test('release-version rewrites every home of the version and nothing else', () =
   assert.match(readFileSync(join(repo, GENERATOR), 'utf8'), /export const BUNDLE_VERSION = '[^']+'/u)
 })
 
+test('generated preset personas speak DSH, not Claude Code', () => {
+  const dirs = readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, 'package.json')))
+  for (const entry of dirs) {
+    const patch = join(root, entry.name, 'cordis.patch.yml')
+    if (!existsSync(patch)) continue
+    assert.doesNotMatch(
+      readFileSync(patch, 'utf8'),
+      /inside Claude Code/u,
+      `${entry.name} still says inside Claude Code`,
+    )
+  }
+})
+
 test('every bundle points npm at the repo that runs the release workflow', () => {
   // Trusted publishing checks the manifest's repository against the GitHub
   // repository the OIDC token names, so a missing or wrong entry rejects

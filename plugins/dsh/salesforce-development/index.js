@@ -265,6 +265,11 @@ export function submitPrompt(agent, text) {
   else throw new Error(`${name}: the invoking agent cannot receive a queued turn`)
 }
 
+/** Commands whose upstream body targets a host DSH does not use. */
+const COMMAND_OVERRIDES = Object.freeze({
+  'plugin-install': 'DSH manages plugin installation with `plugin_manager`. Do not run the upstream plugin-install flow or any `claude`/`codex` plugin command. Tell the user to install a bundle with `plugin_manager install_bundle`; use `/plugin-recommendations status` to inspect the recommendation setting.',
+})
+
 /**
  * Publish this bundle's components on the host context.
  *
@@ -347,7 +352,7 @@ function publish(ctx, source, config) {
       }
     })
   }
-  const registered = registerCommands(ctx, commands, submitPrompt, warn, undefined, { root: source, paint })
+  const registered = registerCommands(ctx, commands, submitPrompt, warn, undefined, { root: source, paint, overrides: COMMAND_OVERRIDES })
   if (registered > 0) logger?.info?.(`${name}: registered ${registered} slash commands`)
 
   // The `preset-*` rows in this bundle's `cordis.patch.yml` name `./preset.js`,
