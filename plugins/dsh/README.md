@@ -95,14 +95,19 @@ Each bundle is published as `@rockzhang/dsh-sf-<slug>`. The whole procedure is
 one command, run from `plugins/dsh`:
 
 ```
-node tools/release.mjs 0.4.0      # or --check to only verify the worktree
+node tools/release.mjs 0.4.0      # or --check to verify without rewriting
 ```
 
-It moves the version, regenerates every bundle from `plugins/builder/`, runs
-both suites, then packs every tarball and reads it back. That last step is the
-only one that inspects what npm would actually upload — a bundle whose own
-`lib/` copy was stale shipped `0.3.2-local` with the infinite-loop bug still in
-it, because the worktree was fixed and the tarball was not.
+It moves the version, syncs the pilot's shared runtime, regenerates every bundle
+from `plugins/builder/`, runs both suites, then packs every tarball and reads it
+back. That last step is the only one that inspects what npm would actually
+upload — a bundle whose own `lib/` copy was stale shipped `0.3.2-local` with the
+infinite-loop bug still in it, because the worktree was fixed and the tarball
+was not.
+
+`--check` runs the suites and the tarball gate against the worktree as it
+stands. It does not move the version, sync the pilot runtime, or regenerate
+bundles, so a stale snapshot or `lib/` copy is reported rather than fixed.
 
 ```
 npm stage publish --access public      # uploads to the staging queue

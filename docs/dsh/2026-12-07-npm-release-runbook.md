@@ -58,7 +58,7 @@ Trusted Publishing 会把 `package.json` 的 `repository.url` 与 OIDC 声明里
 
 ```powershell
 cd plugins/dsh
-node tools/release.mjs 0.4.0        # 改版本 + 重新生成 + 全量测试 + 打包校验
+node tools/release.mjs 0.4.0        # 改版本 + 同步 pilot lib + 重新生成 + 全量测试 + 打包校验
 ```
 
 `tools/release.mjs` 按顺序执行，每一步都是因为漏掉它发过坏版本：
@@ -66,17 +66,20 @@ node tools/release.mjs 0.4.0        # 改版本 + 重新生成 + 全量测试 + 
 | 步骤 | 脚本 | 漏掉会怎样 |
 | --- | --- | --- |
 | 统一版本 | `tools/release-version.mjs` | 22 个 `package.json` 与 `BUNDLE_VERSION` 不同步，下一次 `generate.mjs` 把改动覆盖回去 |
+| 同步 pilot 运行时 | `tools/sync-lib.mjs` | pilot 的 `lib/` 副本停在旧内容；`generate.mjs` 对 pilot 提前返回，不会复制它 |
 | 重新生成 | `tools/dsh-convert/generate.mjs` | 每个 bundle 的 `plugin/` 快照和 `lib/` 副本停在旧内容，tarball 与版本号不符 |
 | 重生成 pilot patch | `salesforce-development/tools/generate-preset.mjs` | 预置行与上游 agent 定义不一致 |
 | 共享测试 | `node --test lib/__tests__/` | `snapshot-fresh` 会在打包前抓出快照漂移 |
 | pilot 测试 | `node --test salesforce-development/__tests__/` | 同上 |
 | 打包校验 | `tools/release-pack.mjs` | **唯一读 tarball 而非工作区的检查** |
 
-只校验不改文件：
+只校验、不重写受版本控制的文件：
 
 ```powershell
 node tools/release.mjs --check
 ```
+
+`--check` 跳过版本写入、`sync-lib` 与两个生成器，所以过期的快照或 `lib/` 副本会被测试**报出来**，而不是被修好。`release-pack` 仍会清理被忽略的 `__pycache__`（`.gitignore` 覆盖的构建产物，不属于工作区改动）。
 
 ### 为什么必须读 tarball
 

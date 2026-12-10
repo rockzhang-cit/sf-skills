@@ -32,7 +32,9 @@ function pack(files) {
     writeFileSync(target, contents)
   }
   const tarball = join(work, 'fixture.tgz')
-  execFileSync('tar', ['-czf', tarball, '-C', work, 'package'])
+  // Relative name + cwd works under both GNU tar (Git Bash) and bsdtar
+  // (PowerShell); an absolute `C:\...` is read as `host:path` by GNU tar.
+  execFileSync('tar', ['-czf', 'fixture.tgz', 'package'], { cwd: work })
   return { tarball, work }
 }
 

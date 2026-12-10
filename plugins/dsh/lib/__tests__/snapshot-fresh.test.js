@@ -26,6 +26,16 @@ const dshRoot = join(import.meta.dirname, '..', '..')
 const upstreamRoot = join(dshRoot, '..', 'builder')
 
 /**
+ * Build artifacts that are not part of the snapshot.
+ *
+ * A hook run from the checkout leaves `__pycache__` beside the Python module;
+ * `.gitignore` excludes it and `snapshotPlugin` filters it while copying. The
+ * comparison must use the same rule, or running the hooks makes this test fail
+ * for a file the snapshot never intended to carry.
+ */
+const IGNORED = /(?:^|\/)(?:__pycache__|\.pytest_cache)(?:\/|$)/u
+
+/**
  * Every file under one directory, keyed by its path relative to that directory.
  * @param root - the directory to walk.
  * @returns `Map<relativePath, absolutePath>`.
@@ -36,11 +46,13 @@ function walk(root) {
   const visit = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name)
+      const path = relative(root, full).replace(/\\/gu, '/')
+      if (IGNORED.test(path)) continue
       if (entry.isDirectory()) {
         visit(full)
         continue
       }
-      if (entry.isFile()) found.set(relative(root, full).replace(/\\/gu, '/'), full)
+      if (entry.isFile()) found.set(path, full)
     }
   }
   visit(root)

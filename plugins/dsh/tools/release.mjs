@@ -9,15 +9,17 @@
  * - `0.3.0` needed 22 manifests and `BUNDLE_VERSION` moved together, by hand,
  *   and a half-done bump is undone by the next `generate.mjs` run.
  *
- * The order is the point: set the version, regenerate every bundle from
- * upstream, prove the snapshots are current, run the suites, then pack and
- * read the tarballs back. Nothing is staged or published here — that is the
- * workflow's job on a `dsh-v<version>` tag, and `--dry-run` shows the plan.
+ * The order is the point: set the version, sync the pilot runtime, regenerate
+ * every bundle from upstream, prove the snapshots are current, run the suites,
+ * then pack and read the tarballs back. Nothing is staged or published here —
+ * that is the workflow's job on a `dsh-v<version>` tag. `--check` runs the
+ * verification half only: it never moves the version or regenerates bundles
+ * (ignored bytecode may still be cleaned before packing).
  *
  * Usage, from anywhere:
  *
  *     node plugins/dsh/tools/release.mjs 0.4.0        # prepare a release
- *     node plugins/dsh/tools/release.mjs --check      # verify the worktree only
+ *     node plugins/dsh/tools/release.mjs --check      # verify without writing
  *
  * @module ./release
  */
@@ -64,20 +66,26 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
       process.exit(1)
     }
     step(`set every bundle to ${version}`, process.execPath, [join(here, 'release-version.mjs'), version])
+    // The pilot's `lib/` is hand-synced: `generate.mjs` returns before copying
+    // it. Do it before the generators so a stale copy cannot survive a release.
+    step('sync the shared runtime into the pilot', process.execPath, [join(here, 'sync-lib.mjs')])
+    // A version change alone leaves every `plugin/` snapshot and every copied
+    // `lib/` at their previous contents; the generator is what makes the tree
+    // self-consistent again.
+    step('regenerate every bundle from plugins/builder', process.execPath, [join(here, 'dsh-convert', 'generate.mjs')])
+    step('regenerate the pilot patch', process.execPath, [join(dshRoot, 'salesforce-development', 'tools', 'generate-preset.mjs')])
   }
 
-  // A version change alone leaves every `plugin/` snapshot and every copied
-  // `lib/` at their previous contents; the generator is what makes the tree
-  // self-consistent again.
-  step('regenerate every bundle from plugins/builder', process.execPath, [join(here, 'dsh-convert', 'generate.mjs')])
-  step('regenerate the pilot patch', process.execPath, [join(dshRoot, 'salesforce-development', 'tools', 'generate-preset.mjs')])
-
-  // `snapshot-fresh` and the publish tests live here: a stale snapshot is the
-  // exact failure this order prevents, so it must fail before packing.
+  // `snapshot-fresh`, `lib-sync` and the publish tests live here: a stale
+  // snapshot or a stale pilot copy is the exact failure this order prevents,
+  // so it must fail before packing. `--check` deliberately skips the
+  // generators: it reports a stale worktree instead of rewriting it.
   step('run the shared suites', process.execPath, ['--test', 'lib/__tests__/'])
   step('run the pilot suites', process.execPath, ['--test', 'salesforce-development/__tests__/'])
 
   // The only check that reads the *packed* tree rather than the worktree.
+  // `release-pack` removes ignored bytecode before packing; that is not a
+  // tracked-file write, and the suites above can create it by running a hook.
   step('pack every bundle and verify the tarballs', process.execPath, [join(here, 'release-pack.mjs')])
 
   if (!check) {
@@ -89,7 +97,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
       + `  # and install them here: plugin_manager install_bundle { target: "<package>@${version}" }\n`,
     )
   } else {
-    process.stdout.write('\nThe worktree is release-ready.\n')
+    process.stdout.write('\nThe worktree is release-ready; nothing was rewritten.\n')
   }
   void repo
 }

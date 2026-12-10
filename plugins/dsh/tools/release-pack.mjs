@@ -28,6 +28,7 @@
  *     node plugins/dsh/tools/release-pack.mjs              # pack into a temp dir
  *     node plugins/dsh/tools/release-pack.mjs --out dist   # keep the tarballs
  *     node plugins/dsh/tools/release-pack.mjs --plugin integration
+ *     node plugins/dsh/tools/release-pack.mjs --no-clean   # report bytecode, do not delete it
  *
  * @module ./release-pack
  */
@@ -35,7 +36,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { bundleDirs } from './dsh-convert/verify-publish.mjs'
@@ -56,12 +57,46 @@ export const MARKERS = Object.freeze([
 ])
 
 /**
+ * The argv that runs npm without a shell.
+ *
+ * On Windows `npm` is a `.cmd` shim: `execFileSync('npm', …, {shell:true})` is
+ * the deprecated spelling (DEP0190), and `shell:false` cannot start a `.cmd`.
+ * npm's own CLI is a JavaScript file, so running it with the current Node
+ * binary is the same command with no shell. The two standard layouts are
+ * checked; a Windows install matching neither is reported rather than silently
+ * falling back to a shell.
+ * @param platform - `process.platform`.
+ * @param execPath - the Node binary.
+ * @param appData - `%APPDATA%`, when present.
+ * @returns `{ command, prefix }` for `execFileSync`.
+ */
+export function npmInvocation(platform = process.platform, execPath = process.execPath, appData = process.env.APPDATA) {
+  if (platform !== 'win32') return { command: 'npm', prefix: [] }
+  const candidates = [
+    join(dirname(execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    appData === undefined ? '' : join(appData, 'npm', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  ]
+  const cli = candidates.find(candidate => candidate !== '' && existsSync(candidate))
+  if (cli === undefined) {
+    throw new Error('npm-cli.js was not found beside node or under %APPDATA%\\npm; cannot pack without a shell')
+  }
+  return { command: execPath, prefix: [cli] }
+}
+
+/**
  * List a tarball's entries without unpacking it.
  * @param tarball - absolute path to the `.tgz`.
  * @returns the entry paths, `package/` prefix stripped.
  */
 export function tarballEntries(tarball) {
-  const out = execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  // Run tar from the tarball's directory with a bare name: GNU tar reads an
+  // absolute Windows path (`C:\...`) as `host:path`, while bsdtar accepts it.
+  // A relative name is the one spelling both accept.
+  const out = execFileSync('tar', ['-tzf', basename(tarball)], {
+    cwd: dirname(tarball),
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  })
   return out
     .split(/\r?\n/u)
     .map(line => line.replace(/^package\//u, ''))
@@ -75,7 +110,11 @@ export function tarballEntries(tarball) {
  * @returns the file text.
  */
 export function tarballFile(tarball, entry) {
-  return execFileSync('tar', ['-xzOf', tarball, `package/${entry}`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  return execFileSync('tar', ['-xzOf', basename(tarball), `package/${entry}`], {
+    cwd: dirname(tarball),
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  })
 }
 
 /**
@@ -133,6 +172,9 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
   const argv = process.argv.slice(2)
   const outIndex = argv.indexOf('--out')
   const onlyIndex = argv.indexOf('--plugin')
+  // `--check` uses this: report stray bytecode instead of deleting it, so the
+  // check itself never writes to the worktree.
+  const noClean = argv.includes('--no-clean')
   const keep = outIndex >= 0
   const out = keep ? resolve(argv[outIndex + 1]) : mkdtempSync(join(tmpdir(), 'dsh-pack-'))
   const only = onlyIndex >= 0 ? argv[onlyIndex + 1] : undefined
@@ -151,14 +193,13 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
   for (const dir of dirs) {
     const slug = dir.replace(/\\/gu, '/').split('/').at(-1)
     try {
-      const cleaned = cleanBytecode(dir)
+      const cleaned = noClean ? [] : cleanBytecode(dir)
       if (cleaned.length > 0) console.log(`     cleaned ${cleaned.length} bytecode dir(s) from ${slug}`)
-      execFileSync('npm', ['pack', '--pack-destination', out, '--ignore-scripts'], {
+      const npm = npmInvocation()
+      execFileSync(npm.command, [...npm.prefix, 'pack', '--pack-destination', out, '--ignore-scripts'], {
         cwd: dir,
         stdio: 'ignore',
-        // npm on Windows is a `.cmd` shim, which only the shell can start.
-        // These arguments are generated paths with no user input.
-        shell: process.platform === 'win32',
+        windowsHide: true,
       })
       const version = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version
       const tarball = join(out, `rockzhang-dsh-sf-${slug}-${version}.tgz`)
