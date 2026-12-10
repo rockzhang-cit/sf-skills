@@ -91,7 +91,18 @@ node --test lib/__tests__/installed.test.js
 
 ## Publish
 
-Each bundle is published as `@rockzhang/dsh-sf-<slug>`:
+Each bundle is published as `@rockzhang/dsh-sf-<slug>`. The whole procedure is
+one command, run from `plugins/dsh`:
+
+```
+node tools/release.mjs 0.4.0      # or --check to only verify the worktree
+```
+
+It moves the version, regenerates every bundle from `plugins/builder/`, runs
+both suites, then packs every tarball and reads it back. That last step is the
+only one that inspects what npm would actually upload — a bundle whose own
+`lib/` copy was stale shipped `0.3.2-local` with the infinite-loop bug still in
+it, because the worktree was fixed and the tarball was not.
 
 ```
 npm stage publish --access public      # uploads to the staging queue

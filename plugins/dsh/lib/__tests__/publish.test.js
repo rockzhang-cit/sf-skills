@@ -3,8 +3,11 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { bundleManifest } from '../../tools/dsh-convert/generate.mjs'
+import { GENERATOR, bundleManifests, currentVersions } from '../../tools/release-version.mjs'
 
 const root = join(import.meta.dirname, '..', '..')
+/** The repository root, four levels above `plugins/dsh/lib/__tests__`. */
+const repo = join(import.meta.dirname, '..', '..', '..', '..')
 
 test('bundles are publishable, not private', () => {
   const manifest = bundleManifest(
@@ -127,11 +130,31 @@ test('every bundle on disk is publishable, pilot included', () => {
 })
 
 test('all bundles share one version, because one tag releases them together', () => {
+  // The generator rewrites every `package.json` from `BUNDLE_VERSION`, so a
+  // version bumped in one home and not the other is undone by the next
+  // `generate.mjs` run — or, worse, publishes a family that disagrees.
   const dirs = readdirSync(root, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, 'package.json')))
   const versions = new Set(dirs.map(entry => JSON.parse(readFileSync(join(root, entry.name, 'package.json'), 'utf8')).version))
   assert.equal(versions.size, 1, `bundles disagree on the version: ${[...versions].join(', ')}`)
   assert.match([...versions][0], /^\d+\.\d+\.\d+/u)
+  const { problems, generator } = currentVersions(repo)
+  assert.deepEqual(problems, [], 'BUNDLE_VERSION and the manifests must agree; run `node tools/release-version.mjs <version>`')
+  assert.equal(generator, [...versions][0])
+})
+
+test('release-version rewrites every home of the version and nothing else', () => {
+  // A dry run over a copy of the tree: the real checkout must not be touched
+  // by a test, so this asserts the rewrite rules against the files on disk.
+  const manifests = bundleManifests(repo)
+  assert.equal(manifests.length, 22)
+  for (const path of manifests) {
+    const text = readFileSync(path, 'utf8')
+    // Anchored to the two-space top-level key: `engines` and `publishConfig`
+    // also carry a "version" in manifests that grow those later.
+    assert.match(text, /^ {2}"version": "[^"]+",$/mu, `${path} has no rewritable version line`)
+  }
+  assert.match(readFileSync(join(repo, GENERATOR), 'utf8'), /export const BUNDLE_VERSION = '[^']+'/u)
 })
 
 test('every bundle points npm at the repo that runs the release workflow', () => {

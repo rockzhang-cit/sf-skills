@@ -52,29 +52,72 @@ Trusted Publishing 会把 `package.json` 的 `repository.url` 与 OIDC 声明里
 **逐字节比对**（含 owner 大小写），不一致会在 tarball 上传后以 E422 失败。生成器统一写入
 `git+https://github.com/rockzhang-cit/sf-skills.git`，`publish.test.js` 会校验 22 个包全部一致。
 
-## 此后：打 tag 即发布
+## 此后：一条命令发布
 
-发布流程固化为“打 tag → CI 校验 → CI stage → 人工审批”：
+发布流程固化为「一条命令 → 打 tag → CI 校验 → CI stage → 人工审批」：
 
-1. 把 22 个 `package.json` 的 `version` 改成同一个版本（`verify-publish.mjs` 会强制一致）。
-   上游每个 Claude 插件各有版本号，转换时**不继承**，一律取 `generate.mjs` 的 `BUNDLE_VERSION`：
-   22 个 bundle 是一族包，版本错配正是 DSH 加载时要防的问题，而一次 tag 会同时发布全部 22 个。
-2. 提交并打 tag：
+```powershell
+cd plugins/dsh
+node tools/release.mjs 0.4.0        # 改版本 + 重新生成 + 全量测试 + 打包校验
+```
+
+`tools/release.mjs` 按顺序执行，每一步都是因为漏掉它发过坏版本：
+
+| 步骤 | 脚本 | 漏掉会怎样 |
+| --- | --- | --- |
+| 统一版本 | `tools/release-version.mjs` | 22 个 `package.json` 与 `BUNDLE_VERSION` 不同步，下一次 `generate.mjs` 把改动覆盖回去 |
+| 重新生成 | `tools/dsh-convert/generate.mjs` | 每个 bundle 的 `plugin/` 快照和 `lib/` 副本停在旧内容，tarball 与版本号不符 |
+| 重生成 pilot patch | `salesforce-development/tools/generate-preset.mjs` | 预置行与上游 agent 定义不一致 |
+| 共享测试 | `node --test lib/__tests__/` | `snapshot-fresh` 会在打包前抓出快照漂移 |
+| pilot 测试 | `node --test salesforce-development/__tests__/` | 同上 |
+| 打包校验 | `tools/release-pack.mjs` | **唯一读 tarball 而非工作区的检查** |
+
+只校验不改文件：
+
+```powershell
+node tools/release.mjs --check
+```
+
+### 为什么必须读 tarball
+
+`0.3.2-local` 就是这么发出去的：工作区里修复已经在了，但 bundle 自己的
+`lib/` 副本是旧的，装完仍然带着死循环。`release-pack.mjs` 解开每个 `.tgz`
+并断言上一版修复过的标记仍然在：
+
+- `lib/hooks.js` 导出 `toolResponse`（`'list' object has no attribute 'get'`）
+- `lifecycle.js` 用 `kind: 'injected'` 投递（hook 自我循环）
+- 投递走 `agent.inject` / `agent.followup`，不是 `agent.inbox`
+- `index.js` 的 `inject` 里有 `agents`（少一个名字整行插件不激活）
+- 不含 `__pycache__`、`__tests__`
+
+`cleanBytecode()` 会在打包前删掉这些目录：`.gitignore` 管不到 `npm pack`。
+
+### 然后是 tag
+
+1. 提交并打 tag：
 
    ```powershell
-   git tag dsh-v0.2.0
-   git push rockzhang dsh-v0.2.0
+   git add -A
+   git commit -m "chore(dsh): release 0.4.0"
+   git tag dsh-v0.4.0
+   git push origin dsh-v0.4.0
    ```
 
-3. `.github/workflows/release-dsh.yml` 在 tag `dsh-v*` 上运行：
+2. `.github/workflows/release-dsh.yml` 在 tag `dsh-v*` 上运行：
    - `node plugins/dsh/tools/dsh-convert/verify-publish.mjs`（`RELEASE_TAG` 校验版本一致）
    - 逐个 `npm stage publish --access public`，stage id 写进 Job Summary
-4. 到 Actions 页面按 Summary 里的 id 审批：
+3. 到 Actions 页面按 Summary 里的 id 审批：
 
    ```powershell
    npm stage list              # 看队列
    npm stage approve <id>
    npm stage reject <id>       # 或撤回
+   ```
+
+4. 装回本机（`plugin_manager` 是唯一受支持的路径）：
+
+   ```
+   plugin_manager install_bundle { target: "@rockzhang/dsh-sf-<slug>@0.4.0" }
    ```
 
 手动触发（`workflow_dispatch`）默认 `dry-run: true`，只跑校验不 stage，用于演练。
@@ -95,4 +138,15 @@ Trusted Publishing 会把 `package.json` 的 `repository.url` 与 OIDC 声明里
 - 22 个包共用同一版本号；`dsh-sf-salesforce-development` 的 tarball 约 12.7MB（含 50MB 解包内容的
   skill assets 与 ApexLS 服务端），发布时留意 npm 的 100MB 压缩上限。
 - 每次改动 `plugins/builder/**` 后都要重跑生成器：`node plugins/dsh/salesforce-development/tools/generate-preset.mjs`
-  再 `node plugins/dsh/tools/dsh-convert/generate.mjs`。
+  再 `node plugins/dsh/tools/dsh-convert/generate.mjs`（`release.mjs` 已包含这两步）。
+
+## 发布脚本清单
+
+| 脚本 | 作用 |
+| --- | --- |
+| `plugins/dsh/tools/release.mjs` | 上面那一条命令；`--check` 只校验 |
+| `plugins/dsh/tools/release-version.mjs` | 把版本写进 `BUNDLE_VERSION` 与 22 个 `package.json`；无参则报告 |
+| `plugins/dsh/tools/release-pack.mjs` | 打包并解包校验；`--plugin <slug>` 只打一个，`--out <dir>` 保留 tarball |
+| `plugins/dsh/tools/dsh-convert/verify-publish.mjs` | CI 侧的 manifest/文件清单校验 |
+| `plugins/dsh/tools/dsh-convert/generate.mjs` | 从 `plugins/builder/**` 重新生成 21 个 bundle 与全部快照 |
+| `plugins/dsh/tools/sync-lib.mjs` | 把共享 `lib/` 同步进 pilot（生成器负责其余 21 个） |
