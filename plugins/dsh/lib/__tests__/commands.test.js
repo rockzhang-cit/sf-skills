@@ -65,6 +65,44 @@ test('renderPrompt substitutes the invocation input for $ARGUMENTS', () => {
   assert.equal(renderPrompt('Run with $ARGUMENTS now.', '  --all  '), 'Run with --all now.')
 })
 
+test('renderPrompt expands ${CLAUDE_PLUGIN_ROOT} for the DSH shell', () => {
+  assert.equal(
+    renderPrompt('Run ${CLAUDE_PLUGIN_ROOT}/scripts/sf-context status now.', '', 'C:\\plugin\\root\\'),
+    'Run C:/plugin/root/scripts/sf-context status now.',
+  )
+  // No root in the bundle (the preset command shim) leaves the placeholder.
+  assert.equal(
+    renderPrompt('Run ${CLAUDE_PLUGIN_ROOT}/x $ARGUMENTS', '--a', ''),
+    'Run ${CLAUDE_PLUGIN_ROOT}/x --a',
+  )
+})
+
+test('commandDefinition prepends a painted surface and reports success', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
+  command(root, 'status', 'description: Status.', 'Body $ARGUMENTS.')
+  const sent = []
+  const definition = commandDefinition(readCommand(join(root, 'status.md')), (agent, text) => sent.push(text), undefined, {
+    root: '/plugin',
+    paint: async () => 'SURFACE',
+  })
+  const result = definition.handler({ agent: 'a', rawInput: '', attachments: [], signal: new AbortController().signal })
+  assert.deepEqual(result, { kind: 'success' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(sent[0], 'SURFACE\n\n---\n\nBody .')
+})
+
+test('a failed paint still delivers the command body', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
+  command(root, 'status', 'description: Status.', 'Body.')
+  const sent = []
+  const definition = commandDefinition(readCommand(join(root, 'status.md')), (agent, text) => sent.push(text), undefined, {
+    paint: async () => { throw new Error('no surface') },
+  })
+  definition.handler({ agent: 'a', rawInput: '', attachments: [], signal: new AbortController().signal })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(sent[0], 'Body.')
+})
+
 test('commandDefinition submits the rendered body and reports success', () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
   command(root, 'login', 'description: Auth.\nargument-hint: "[--alias]"', 'Log in with $ARGUMENTS.')

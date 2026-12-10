@@ -1,82 +1,107 @@
 /**
- * Run one CLI verb (`sf-context <mode>`) in-process and keep its paragraphs.
+ * The upstream command surfaces, run in-process.
  *
- * The upstream Claude plugin renders its visible surfaces — the session banner,
- * `status`, `discover overview`, `journey hints` — by painting them directly on
- * the host channel, and its command bodies then say "it is already shown, do
- * NOT run the command". DSH has no such painting side-channel, so the port runs
- * the same script in the plugin's process and hands the text to the command
- * handler: the facts stay the script's, never the model's memory.
+ * Claude Code paints `/welcome`, `/status`, `/org`, `/project` and the
+ * read-only `/discover` modes through its `UserPromptExpansion` channel: the
+ * command body then says "it is already shown". DSH has no painting channel,
+ * so this module runs the same upstream script with the same payload and hands
+ * the printed surface to the command handler, which prepends it to the body.
+ * The facts stay the script's; the model only adds its read.
  *
- * Uses `ctx.shell`, the documented seam for in-process plugins: the Windows
- * file sandbox denies `stdio: 'pipe'` spawns, while the shell executor is the
- * supported path for a plugin that needs a command's stdout.
+ * The payload is the one `cmd_command_paint` expects: a slash-command
+ * expansion carrying `command_name` and `command_args`. Running the script is
+ * the only seam that reaches the whole painter table (status/welcome/org/
+ * project plus discovery's overview/hints branches) without reimplementing it.
  *
  * @module ./paint
  */
 
-import { expandCommand, hookEnv, splitCommand } from './lib/lifecycle.js'
-import { pythonCommand } from './lib/hooks.js'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 
-/** Surfaces the plugin's own commands expect to have been painted. */
-export const PAINTED_VERBS = Object.freeze({
-  welcome: ['detect'],
-  status: ['detect'],
-  discover: ['discover', 'overview'],
-})
+import { pythonCommand } from './lib/hooks.js'
+import { hookEnv, hookText } from './lib/lifecycle.js'
+
+/** The upstream plugin name the painters qualify commands with. */
+export const PAINT_PLUGIN = 'salesforce-development'
+
+/** Commands whose body expects a painted surface. */
+export const PAINT_COMMANDS = new Set(['welcome', 'status', 'org', 'project', 'discover'])
+
+/** The read-only discovery arguments that paint; everything else is body-driven. */
+const DISCOVERY_PAINT_ARGS = new Set(['', 'next', 'whats next', "what's next", 'where', 'journey', 'overview'])
 
 /** Budget for one painted surface. */
 export const PAINT_TIMEOUT_MS = 30_000
 
+/** ANSI SGR sequences; the model does not need the host's colors. */
+const ANSI = /\u001b\[[0-9;]*m/gu
+
 /**
- * Run `sf-context <verb>` and return what it printed.
+ * Whether one command invocation expects a painted surface.
  *
- * Upstream ships shell shims (`scripts/sf-context` is a bash wrapper around
- * `scripts/sf_context.py`) whose `#!/bin/bash` needs a POSIX shell, which a
- * Windows host does not have. The Python module is the program the shim runs
- * once it has resolved its own directory, so the port invokes the module
- * directly with the platform's launcher and keeps the shim out of the path —
- * same script, same arguments, same output, no Bash.
- *
- * @param ctx - the plugin context, for `ctx.shell` and the logger.
- * @param options - `{ source, verb: string[], config, cwd }`.
- * @returns `{ stdout, exitCode, timedOut }`; stdout is empty on any failure.
+ * `/discover` paints only its render-only modes; `--json`, `journey inspect`,
+ * `journey reset`, `plugins` and `features` are body-driven by design.
+ * @param command - the command name.
+ * @param args - the text after the command name.
+ * @returns true when the upstream painter is expected to produce a surface.
  */
-export async function runPainted(ctx, options) {
+export function paintExpected(command, args) {
+  if (!PAINT_COMMANDS.has(command)) return false
+  if (command !== 'discover') return true
+  const normalized = String(args ?? '').trim().toLowerCase().replace(/\s+/gu, ' ')
+  return DISCOVERY_PAINT_ARGS.has(normalized)
+}
+
+/**
+ * Run the upstream command painter and return its visible text.
+ *
+ * The script reads a `UserPromptExpansion` payload from stdin and writes a
+ * hook decision to stdout; `systemMessage` carries the surface. Failures are
+ * silent here (the caller decides whether to add a fallback note) because a
+ * broken paint must not break the command.
+ * @param ctx - the plugin context, for `ctx.shell`.
+ * @param options - `{ source, config, command, args, cwd, sessionId }`.
+ * @returns the surface with ANSI stripped, or '' when the script says nothing.
+ */
+export async function runCommandPaint(ctx, options) {
   const source = options.source
   const moduleFile = join(source, 'scripts', 'sf_context.py')
-  const verb = options.verb ?? []
-  if (!existsSync(moduleFile)) {
-    ctx.logger?.warn?.(`paint: ${moduleFile} is missing; "${verb.join(' ')}" not painted`)
-    return { stdout: '', exitCode: null, timedOut: false }
+  const shell = ctx.shell
+  if (!existsSync(moduleFile) || typeof shell?.resolve !== 'function' || typeof shell?.execute !== 'function') return ''
+  const payload = {
+    hook_event_name: 'UserPromptExpansion',
+    expansion_type: 'slash_command',
+    command_name: `${PAINT_PLUGIN}:${options.command}`,
+    command_args: String(options.args ?? ''),
+    session_id: String(options.sessionId ?? ''),
+    cwd: String(options.cwd ?? ''),
   }
-  const interpreter = pythonCommand(process.platform)
-  const command = [...interpreter, moduleFile, ...verb].map(quote).join(' ')
+  const command = [...pythonCommand(process.platform), moduleFile, 'prompt-dispatch'].map(quote).join(' ')
   try {
-    const spec = ctx.shell.resolve({
+    const spec = shell.resolve({
       command,
-      workdir: options.cwd ?? source,
+      workdir: options.cwd || source,
       timeoutMs: PAINT_TIMEOUT_MS,
-      env: hookEnv(options.config ?? {}, source),
+      stdin: JSON.stringify(payload),
+      // NO_COLOR keeps the surface readable as model context; the upstream
+      // renderer honors it.
+      env: { ...hookEnv(options.config ?? {}, source), NO_COLOR: '1' },
     })
-    const execution = await ctx.shell.execute(spec)
+    const execution = await shell.execute(spec)
     const result = await execution.result()
-    if (result.timedOut) {
-      ctx.logger?.warn?.(`paint: "${verb.join(' ')}" timed out after ${PAINT_TIMEOUT_MS}ms`)
-      return { stdout: '', exitCode: result.exitCode, timedOut: true }
+    if (result.timedOut || result.exitCode !== 0) {
+      ctx.logger?.warn?.(`paint: "${options.command}" exited ${String(result.exitCode)}`)
+      return ''
     }
-    if (result.exitCode !== 0) {
-      ctx.logger?.warn?.(`paint: "${verb.join(' ')}" exited ${String(result.exitCode)}: ${String(result.stderr?.text ?? '').slice(0, 500)}`)
-      return { stdout: '', exitCode: result.exitCode, timedOut: false }
-    }
-    return { stdout: String(result.stdout?.text ?? ''), exitCode: result.exitCode, timedOut: false }
+    return hookText(String(result.stdout?.text ?? '')).replace(ANSI, '').trim()
   } catch (error) {
-    ctx.logger?.warn?.(`paint: "${verb.join(' ')}" could not run: ${error instanceof Error ? error.message : String(error)}`)
-    return { stdout: '', exitCode: null, timedOut: false }
+    ctx.logger?.warn?.(`paint: "${options.command}" could not run: ${error instanceof Error ? error.message : String(error)}`)
+    return ''
   }
 }
 
-/** Quote one argv token for a POSIX-or-PowerShell command line. */
+/** Quote one argv token for a command line. */
 function quote(token) {
   return /[\s"']/u.test(token) ? `"${token.replace(/"/gu, '\\"')}"` : token
 }

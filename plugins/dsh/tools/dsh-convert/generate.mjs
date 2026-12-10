@@ -407,7 +407,7 @@ function publish(ctx, source, config, warn, logger) {
   const commands = discoverCommands(join(source, 'commands'), file => warn(\`skipped command "\${file}"\`))
   if (typeof ctx.commands?.register === 'function') {
     const names = commandNamesOf(commands)
-    const registered = registerCommands(ctx, commands, submitPrompt, warn, record => names.get(record.name))
+    const registered = registerCommands(ctx, commands, submitPrompt, warn, record => names.get(record.name), { root: source })
     if (registered > 0) logger?.info?.(\`\${name}: registered \${registered} slash commands\`)
   } else if (commands.length > 0) {
     warn(\`commands: ctx.commands is unavailable; \${commands.length} commands not registered\`)

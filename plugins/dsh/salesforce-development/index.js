@@ -31,6 +31,7 @@ import { discoverCommands, registerCommands, commandDefinition } from './lib/com
 import { discoverAgents, presetDefinition, personaSection, commandPresetRows } from './lib/agents.js'
 import { applyLifecycle } from './lifecycle.js'
 import { applyPreToolUseGuards } from './guards.js'
+import { PAINT_COMMANDS, paintExpected, runCommandPaint } from './paint.js'
 
 export const name = 'dsh-sf-salesforce-development'
 
@@ -321,7 +322,25 @@ function publish(ctx, source, config) {
   }
 
   const commands = discoverCommands(join(source, 'commands'), file => warn(`skipped command "${file}"`))
-  const registered = registerCommands(ctx, commands, submitPrompt, warn)
+  // The upstream command bodies for the paint-table commands say the surface
+  // is already shown. DSH has no paint channel, so run the same script and
+  // prepend what it printed; a command outside the table is body-only.
+  const paint = (record, invocation) => {
+    if (!PAINT_COMMANDS.has(record.name)) return Promise.resolve('')
+    const cwd = invocation.agent?.session?.header?.cwd
+    return runCommandPaint(ctx, {
+      source,
+      config,
+      command: record.name,
+      args: invocation.rawInput ?? '',
+      cwd: typeof cwd === 'string' && cwd !== '' ? cwd : process.cwd(),
+      sessionId: String(invocation.agent?.session?.id ?? ''),
+    }).then(surface => {
+      if (surface !== '' || !paintExpected(record.name, invocation.rawInput)) return surface
+      return 'No Salesforce surface was produced for this command in this session. Do not claim one is shown; report the facts as unknown per the instruction below.'
+    })
+  }
+  const registered = registerCommands(ctx, commands, submitPrompt, warn, undefined, { root: source, paint })
   if (registered > 0) logger?.info?.(`${name}: registered ${registered} slash commands`)
 
   // The `preset-*` rows in this bundle's `cordis.patch.yml` name `./preset.js`,

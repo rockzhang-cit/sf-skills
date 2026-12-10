@@ -80,14 +80,23 @@ export function declaredTools(fields) {
 }
 
 /**
- * Substitute the invocation input into a command body.
+ * Substitute the invocation input and the plugin root into a command body.
+ *
+ * Claude Code expands `${CLAUDE_PLUGIN_ROOT}` before the model sees a command;
+ * DSH has no such host step, so the bundle does it here. Forward slashes keep
+ * the result usable from pwsh and a POSIX shell alike.
  * @param body - the upstream Markdown body.
  * @param rawInput - exact text after the command name, including its separator.
- * @returns the instruction with `$ARGUMENTS` replaced (at most one specimen,
- *   the upstream convention for a single input slot).
+ * @param root - absolute upstream plugin directory, when known.
+ * @returns the instruction with `$ARGUMENTS` and the root substituted.
  */
-export function renderPrompt(body, rawInput) {
-  return body.split('$ARGUMENTS').join(rawInput.trim())
+export function renderPrompt(body, rawInput, root) {
+  let text = body.split('$ARGUMENTS').join(rawInput.trim())
+  if (typeof root === 'string' && root !== '') {
+    const normalized = root.replace(/\\/gu, '/').replace(/\/+$/u, '')
+    text = text.split('${CLAUDE_PLUGIN_ROOT}').join(normalized)
+  }
+  return text
 }
 
 /**
@@ -171,17 +180,34 @@ export function discoverCommands(commandsDir, onSkip = () => {}) {
  * instruction for the model (which owns the SF CLI, the safety rules, and the
  * skills), so the handler submits the rendered body as an ordinary turn on the
  * invoking agent and reports success.
+ *
+ * When `options.paint` is supplied, it is asked for the upstream surface the
+ * body says is already shown (the pilot's `welcome`/`status`/`org`/`project`/
+ * `discover`). The surface is prepended to the body; the handler still returns
+ * success immediately, so the command registry never waits on a subprocess.
  * @param record - a record from {@link discoverCommands}.
  * @param submit - delivers one prompt to an agent: `(agent, text) => void`.
+ * @param name - the registry name; the record's own name by default.
+ * @param options - `{ root, paint }`: the plugin root and the surface provider.
  * @returns the `CommandDefinition` for `ctx.commands.register`.
  */
-export function commandDefinition(record, submit, name = record.name) {
+export function commandDefinition(record, submit, name = record.name, options = {}) {
+  const deliver = (invocation, surface) => {
+    const body = renderPrompt(record.body, invocation.rawInput, options.root)
+    submit(invocation.agent, surface === '' ? body : `${surface}\n\n---\n\n${body}`)
+  }
   return {
     name,
     description: record.description,
     ...record.hint === '' ? {} : { input: { hint: record.hint } },
     handler: invocation => {
-      submit(invocation.agent, renderPrompt(record.body, invocation.rawInput))
+      if (typeof options.paint === 'function') {
+        void Promise.resolve()
+          .then(() => options.paint(record, invocation))
+          .then(surface => deliver(invocation, String(surface ?? '')), () => deliver(invocation, ''))
+      } else {
+        deliver(invocation, '')
+      }
       return { kind: 'success' }
     },
   }
@@ -248,16 +274,17 @@ export function commandNames(plugin, records) {
  * @param submit - delivers one prompt to an agent: `(agent, text) => void`.
  * @param warn - logger sink for problems worth telling the operator about.
  * @param alias - the registry name of one record: `(record) => string`.
+ * @param options - `{ root, paint }` forwarded to {@link commandDefinition}.
  * @returns the number of registered commands.
  */
-export function registerCommands(ctx, records, submit, warn = () => {}, alias = undefined) {
+export function registerCommands(ctx, records, submit, warn = () => {}, alias = undefined, options = {}) {
   if (typeof ctx.commands?.register !== 'function') {
     if (records.length > 0) warn(`commands: ctx.commands is unavailable; ${records.length} commands not registered`)
     return 0
   }
   let registered = 0
   for (const record of records) {
-    const register = () => ctx.commands.register(commandDefinition(record, submit, alias?.(record) ?? record.name))
+    const register = () => ctx.commands.register(commandDefinition(record, submit, alias?.(record) ?? record.name, options))
     try {
       if (typeof ctx.effect === 'function') ctx.effect(register)
       else register()
