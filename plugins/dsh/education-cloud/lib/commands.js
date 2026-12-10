@@ -25,7 +25,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { stripFrontmatter, readFrontmatter } from './skills.js'
-import { pythonCommand } from './hooks.js'
+import { pythonCommand, dshText } from './hooks.js'
 
 /** The DSH tool name serving each Claude Code tool the upstream bodies name. */
 const TOOL_ALIASES = Object.freeze({
@@ -107,7 +107,7 @@ export function renderPrompt(body, rawInput, root) {
     text = text.split(`"${normalized}/scripts/sf-context"`).join(`${interpreter} "${moduleFile}"`)
     text = text.split(`${normalized}/scripts/sf-context`).join(`${interpreter} "${moduleFile}"`)
   }
-  return text
+  return dshText(text)
 }
 
 /**

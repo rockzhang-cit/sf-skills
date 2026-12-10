@@ -17,7 +17,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { buildPayload, hookArgv, parseDecision, pythonCommand, runHook, toolResponse } from '../hooks.js'
+import { buildPayload, dshText, hookArgv, parseDecision, pythonCommand, runHook, toolResponse } from '../hooks.js'
 import { conditionHolds, expandCommand, hookText, runSpecs, splitCommand } from '../lifecycle.js'
 
 const dshRoot = join(import.meta.dirname, '..', '..')
@@ -212,6 +212,13 @@ test('parseDecision reads a PreToolUse advisory from additionalContext', () => {
   }))
   assert.equal(decision.deny, false)
   assert.equal(decision.message, 'ADVICE')
+})
+
+test('dshText flattens plugin-qualified commands without touching URLs', () => {
+  assert.equal(dshText('Run /salesforce-development:status now.'), 'Run /status now.')
+  assert.equal(dshText('`/salesforce-development:plugin-install demo`'), '`/plugin-install demo`')
+  assert.equal(dshText('See https://example.com/a:b'), 'See https://example.com/a:b')
+  assert.equal(hookText(JSON.stringify({ continue: true, systemMessage: 'Run /salesforce-development:status' })), 'Run /status')
 })
 
 test('conditionHolds matches Bash prefixes and edit-path globs', () => {

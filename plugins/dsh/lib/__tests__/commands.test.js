@@ -81,6 +81,11 @@ test('renderPrompt expands ${CLAUDE_PLUGIN_ROOT} for the DSH shell', () => {
     renderPrompt('Read ${CLAUDE_PLUGIN_ROOT}/docs/guide.md', '', 'C:\\plugin\\root'),
     'Read C:/plugin/root/docs/guide.md',
   )
+  // Claude's plugin-qualified command is the bare DSH command.
+  assert.equal(
+    renderPrompt('Run /salesforce-development:status now.', '', ''),
+    'Run /status now.',
+  )
   // No root in the bundle (the preset command shim) leaves the placeholder.
   assert.equal(
     renderPrompt('Run ${CLAUDE_PLUGIN_ROOT}/x $ARGUMENTS', '--a', ''),

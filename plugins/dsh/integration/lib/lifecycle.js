@@ -25,7 +25,7 @@
 
 import { sep } from 'node:path'
 
-import { INTERPRETERS, buildPayload, hookArgv, runHook } from './hooks.js'
+import { INTERPRETERS, buildPayload, dshText, hookArgv, runHook } from './hooks.js'
 
 /** Default budget for one lifecycle hook; covers a cold Python start. */
 export const LIFECYCLE_TIMEOUT_MS = 20_000
@@ -408,19 +408,19 @@ export function commandLine(argv) {
 export function hookText(stdout) {
   const raw = String(stdout ?? '').trim()
   if (raw === '') return ''
-  if (!raw.startsWith('{')) return raw
+  if (!raw.startsWith('{')) return dshText(raw)
   let parsed
   try {
     parsed = JSON.parse(raw)
   } catch {
-    return raw
+    return dshText(raw)
   }
-  if (parsed === null || typeof parsed !== 'object') return raw
+  if (parsed === null || typeof parsed !== 'object') return dshText(raw)
   // `output` first: it is the advisory payload (`post-tool-validate.py`'s
   // score), and a hook that sets both meant the assessment for the model.
   for (const field of ['output', 'systemMessage', 'hookSpecificOutput']) {
     const value = field === 'hookSpecificOutput' ? parsed.hookSpecificOutput?.additionalContext : parsed[field]
-    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+    if (typeof value === 'string' && value.trim() !== '') return dshText(value.trim())
   }
   // `{"continue": true}` with nothing else is a hook saying "nothing to
   // report". Delivering it would spend a message on an empty answer.

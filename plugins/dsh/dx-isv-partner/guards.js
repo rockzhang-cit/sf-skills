@@ -27,7 +27,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 
-import { INTERPRETERS, buildPayload, claudeToolName, hookArgv, parseDecision, pythonCommand } from './lib/hooks.js'
+import { INTERPRETERS, buildPayload, claudeToolName, dshText, hookArgv, parseDecision, pythonCommand } from './lib/hooks.js'
 import { conditionHolds, hookEnv, lifecycleSpecs, matcherAdmits } from './lib/lifecycle.js'
 
 /** A guard hook gets a shorter budget than a lifecycle hook: it is on the hot path. */
@@ -238,7 +238,7 @@ export function applyPreToolUseGuards(ctx, options) {
       const { decision } = await decide(ctx, spec, payload, { config, root: source, warn, logger })
       if (decision === undefined) continue
       if (decision.deny === true) {
-        return { kind: 'deny', reason: decision.reason === '' ? `${spec.command} denied this call` : decision.reason }
+        return { kind: 'deny', reason: dshText(decision.reason === '' ? `${spec.command} denied this call` : decision.reason) }
       }
       // Claude Code shows a hook's `systemMessage` to the user; DSH's
       // pre-execute decision has no channel for it, and an allow carries no
@@ -246,7 +246,7 @@ export function applyPreToolUseGuards(ctx, options) {
       if (decision.message !== '') advisories.push(decision.message)
     }
     if (advisories.length > 0) {
-      const text = advisories.join('\n')
+      const text = dshText(advisories.join('\n'))
       logger?.info?.(text)
       deliverAdvisory(execution?.agent, text)
     }

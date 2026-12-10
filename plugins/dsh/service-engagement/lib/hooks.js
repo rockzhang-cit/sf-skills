@@ -96,6 +96,19 @@ export function toolResponse(options = {}) {
 }
 
 /**
+ * Rewrite Claude Code plugin-qualified slash commands for DSH.
+ *
+ * Upstream model-facing text says `/salesforce-development:status`; DSH
+ * registers that command as `/status`. Only the qualified form is rewritten,
+ * and a leading slash inside a URL or path is left alone.
+ * @param text - the text to rewrite.
+ * @returns the text with `/<plugin>:<command>` reduced to `/<command>`.
+ */
+export function dshText(text) {
+  return String(text ?? '').replace(/(?<![A-Za-z0-9_/])\/([A-Za-z0-9_-]+):([A-Za-z0-9_-]+)/gu, '/$2')
+}
+
+/**
  * Build the stdin payload for one Claude Code hook event.
  *
  * The field names are the upstream protocol's: a hook that reads
