@@ -57,6 +57,45 @@ export function claudeToolName(tool) {
 }
 
 /**
+ * The text of a DSH `tool/result` content array.
+ *
+ * `data.message.content` is `[{ type: 'text', text }, ...]`; a hook that
+ * formats output wants the text, not the envelopes.
+ * @param content - the content array, or a bare string.
+ * @returns the joined text.
+ */
+export function toolResultText(content) {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map(part => (typeof part === 'string' ? part : String(part?.text ?? '')))
+    .filter(text => text !== '')
+    .join('\n')
+}
+
+/**
+ * Build Claude Code's `tool_response` object for a DSH tool result.
+ *
+ * Upstream hooks read this as a *dict*: `platform-soql-query` runs
+ * `tool_response.get("success", True)` before anything else, so handing it the
+ * raw content string raised `'str' object has no attribute 'get'` on every
+ * single tool call and the SOQL validation never ran. `PostToolUseFailure`
+ * passed only because its hooks got no response at all.
+ *
+ * `success` is the field the upstream gates on; `exitCode` and the two streams
+ * are what a hook formats when it reports a shell failure.
+ * @param options - `{ content, isError }` from the DSH event.
+ * @returns the response object Claude Code would have sent.
+ */
+export function toolResponse(options = {}) {
+  const output = toolResultText(options.content)
+  const success = options.isError !== true
+  const response = { success, exit_code: success ? 0 : 1, stdout: success ? output : '' }
+  if (!success) response.stderr = output
+  return response
+}
+
+/**
  * Build the stdin payload for one Claude Code hook event.
  *
  * The field names are the upstream protocol's: a hook that reads
@@ -75,7 +114,7 @@ export function buildPayload(fields = {}) {
   if (fields.prompt !== undefined) payload.prompt = fields.prompt
   if (fields.toolName !== undefined) payload.tool_name = fields.toolName
   if (fields.toolInput !== undefined) payload.tool_input = fields.toolInput
-  if (fields.toolResult !== undefined) payload.tool_response = fields.toolResult
+  if (fields.toolResponse !== undefined) payload.tool_response = fields.toolResponse
   if (fields.error !== undefined) payload.error = fields.error
   return { ...payload, ...(fields.extra ?? {}) }
 }

@@ -17,7 +17,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { hookArgv, parseDecision, pythonCommand, runHook } from '../hooks.js'
+import { buildPayload, hookArgv, parseDecision, pythonCommand, runHook, toolResponse } from '../hooks.js'
 import { expandCommand, hookText, runSpecs, splitCommand } from '../lifecycle.js'
 
 const dshRoot = join(import.meta.dirname, '..', '..')
@@ -151,6 +151,22 @@ test('hookText prefers the advisory field and drops an empty answer', () => {
   assert.equal(hookText(JSON.stringify({ continue: true })), '', 'a no-op answer is not context')
   assert.equal(hookText('plain prose'), 'plain prose', 'a hook that prints prose meant all of it')
   assert.equal(hookText(''), '')
+})
+
+test('tool_response is the object Claude Code sends, not the raw content', () => {
+  // `platform-soql-query/scripts/post-tool-validate.py` starts with
+  // `tool_response.get("success", True)`. Handing it the content array's
+  // string form raised `'list' object has no attribute 'get'` on *every* tool
+  // call, and the hook reported it as "⚠️ Hook error: …" instead of validating.
+  const response = toolResponse({ content: [{ type: 'text', text: 'validated 3 queries' }], isError: false })
+  assert.equal(typeof response, 'object', 'a hook calls .get on this')
+  assert.equal(response.success, true)
+  assert.equal(response.stdout, 'validated 3 queries')
+  assert.equal(toolResponse({ content: 'plain', isError: true }).success, false)
+  assert.equal(toolResponse({ content: [{ type: 'text', text: 'boom' }], isError: true }).stderr, 'boom')
+  // An absent result is still a dict: `.get` must never see undefined either.
+  assert.equal(toolResponse({}).success, true)
+  assert.deepEqual(buildPayload({ event: 'PostToolUse', toolResponse: response }).tool_response, response)
 })
 
 test('a PostToolUse hook delivers its advisory to the model', async () => {

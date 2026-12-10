@@ -11,7 +11,7 @@
  * @module ./lifecycle
  */
 
-import { claudeToolName } from './lib/hooks.js'
+import { claudeToolName, toolResponse } from './lib/hooks.js'
 import { lifecycleSpecs, lifecyclePayload, matcherAdmits, conditionHolds, runSpecs } from './lib/lifecycle.js'
 
 /** Events that observe tools; they carry a tool name and payload fields. */
@@ -220,7 +220,11 @@ export function applyLifecycle(ctx, options) {
         sessionId,
         toolName,
         toolInput: input,
-        toolResult: data.message?.content,
+        // Claude Code sends an object here, and the upstream hooks call
+        // `.get`/`.get("success")` on it. Passing the raw content made every
+        // PostToolUse hook raise `'str' object has no attribute 'get'`, which
+        // surfaced as a "Hook error" on every tool call.
+        toolResponse: toolResponse({ content: data.message?.content, isError: failed }),
         error: data.error,
       })
       void run(eligible, payload, agent).then(result => {
