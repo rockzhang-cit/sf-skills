@@ -25,6 +25,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { stripFrontmatter, readFrontmatter } from './skills.js'
+import { pythonCommand } from './hooks.js'
 
 /** The DSH tool name serving each Claude Code tool the upstream bodies name. */
 const TOOL_ALIASES = Object.freeze({
@@ -95,6 +96,16 @@ export function renderPrompt(body, rawInput, root) {
   if (typeof root === 'string' && root !== '') {
     const normalized = root.replace(/\\/gu, '/').replace(/\/+$/u, '')
     text = text.split('${CLAUDE_PLUGIN_ROOT}').join(normalized)
+    // `sf-context` is a `#!/bin/bash` shim upstream. DSH on Windows has no
+    // Bash, so the first command the model runs would fail and it would have
+    // to discover and invoke the module itself. Render the same module the
+    // hook adapter runs, in the platform's own spelling. The quoted form is
+    // replaced first: replacing the bare path inside quotes would leave a
+    // stray pair around the new command.
+    const interpreter = pythonCommand(process.platform).join(' ')
+    const moduleFile = `${normalized}/scripts/sf_context.py`
+    text = text.split(`"${normalized}/scripts/sf-context"`).join(`${interpreter} "${moduleFile}"`)
+    text = text.split(`${normalized}/scripts/sf-context`).join(`${interpreter} "${moduleFile}"`)
   }
   return text
 }
@@ -192,9 +203,17 @@ export function discoverCommands(commandsDir, onSkip = () => {}) {
  * @returns the `CommandDefinition` for `ctx.commands.register`.
  */
 export function commandDefinition(record, submit, name = record.name, options = {}) {
-  const deliver = (invocation, surface) => {
-    const body = renderPrompt(record.body, invocation.rawInput, options.root)
-    submit(invocation.agent, surface === '' ? body : `${surface}\n\n---\n\n${body}`)
+  const deliver = (invocation, result) => {
+    // A painter may return a bare surface (keep the upstream body) or
+    // `{ surface, prompt }` when the body is host boilerplate that should not
+    // be shown: the paint-table commands use a compact DSH instruction so the
+    // user does not see the upstream "already shown" prose.
+    const painted = result !== null && typeof result === 'object' ? result : { surface: String(result ?? '') }
+    const surface = String(painted.surface ?? '')
+    const prompt = typeof painted.prompt === 'string'
+      ? painted.prompt
+      : renderPrompt(record.body, invocation.rawInput, options.root)
+    submit(invocation.agent, surface === '' ? prompt : `${surface}\n\n---\n\n${prompt}`)
   }
   return {
     name,
@@ -204,7 +223,7 @@ export function commandDefinition(record, submit, name = record.name, options = 
       if (typeof options.paint === 'function') {
         void Promise.resolve()
           .then(() => options.paint(record, invocation))
-          .then(surface => deliver(invocation, String(surface ?? '')), () => deliver(invocation, ''))
+          .then(result => deliver(invocation, result), () => deliver(invocation, ''))
       } else {
         deliver(invocation, '')
       }

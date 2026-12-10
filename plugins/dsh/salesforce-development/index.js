@@ -31,7 +31,7 @@ import { discoverCommands, registerCommands, commandDefinition } from './lib/com
 import { discoverAgents, presetDefinition, personaSection, commandPresetRows } from './lib/agents.js'
 import { applyLifecycle } from './lifecycle.js'
 import { applyPreToolUseGuards } from './guards.js'
-import { PAINT_COMMANDS, paintExpected, runCommandPaint } from './paint.js'
+import { PAINTED_INSTRUCTION, PAINT_COMMANDS, paintExpected, runCommandPaint } from './paint.js'
 
 export const name = 'dsh-sf-salesforce-development'
 
@@ -336,8 +336,15 @@ function publish(ctx, source, config) {
       cwd: typeof cwd === 'string' && cwd !== '' ? cwd : process.cwd(),
       sessionId: String(invocation.agent?.session?.id ?? ''),
     }).then(surface => {
-      if (surface !== '' || !paintExpected(record.name, invocation.rawInput)) return surface
-      return 'No Salesforce surface was produced for this command in this session. Do not claim one is shown; report the facts as unknown per the instruction below.'
+      // A produced surface replaces the upstream body: that body is host
+      // boilerplate ("already shown, do not redraw") and should not be shown
+      // to the user as a message.
+      if (surface !== '') return { surface, prompt: PAINTED_INSTRUCTION }
+      if (!paintExpected(record.name, invocation.rawInput)) return { surface: '' }
+      return {
+        surface: '',
+        prompt: 'No Salesforce surface was produced for this command in this session. Do not claim one is shown; report the facts as unknown.',
+      }
     })
   }
   const registered = registerCommands(ctx, commands, submitPrompt, warn, undefined, { root: source, paint })

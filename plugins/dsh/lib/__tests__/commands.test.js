@@ -66,9 +66,20 @@ test('renderPrompt substitutes the invocation input for $ARGUMENTS', () => {
 })
 
 test('renderPrompt expands ${CLAUDE_PLUGIN_ROOT} for the DSH shell', () => {
+  const interpreter = process.platform === 'win32' ? 'py -3' : 'python3'
   assert.equal(
     renderPrompt('Run ${CLAUDE_PLUGIN_ROOT}/scripts/sf-context status now.', '', 'C:\\plugin\\root\\'),
-    'Run C:/plugin/root/scripts/sf-context status now.',
+    `Run ${interpreter} "C:/plugin/root/scripts/sf_context.py" status now.`,
+  )
+  // The upstream body also quotes the shim in a few places.
+  assert.equal(
+    renderPrompt('Run "${CLAUDE_PLUGIN_ROOT}/scripts/sf-context" status now.', '', 'C:\\plugin\\root'),
+    `Run ${interpreter} "C:/plugin/root/scripts/sf_context.py" status now.`,
+  )
+  // A non-shim path is only substituted, never rewritten.
+  assert.equal(
+    renderPrompt('Read ${CLAUDE_PLUGIN_ROOT}/docs/guide.md', '', 'C:\\plugin\\root'),
+    'Read C:/plugin/root/docs/guide.md',
   )
   // No root in the bundle (the preset command shim) leaves the placeholder.
   assert.equal(
@@ -89,6 +100,30 @@ test('commandDefinition prepends a painted surface and reports success', async (
   assert.deepEqual(result, { kind: 'success' })
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.equal(sent[0], 'SURFACE\n\n---\n\nBody .')
+})
+
+test('a painted prompt replaces the upstream body', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
+  command(root, 'status', 'description: Status.', 'UPSTREAM BODY.')
+  const sent = []
+  const definition = commandDefinition(readCommand(join(root, 'status.md')), (agent, text) => sent.push(text), undefined, {
+    paint: async () => ({ surface: 'SURFACE', prompt: 'INSTRUCTION' }),
+  })
+  definition.handler({ agent: 'a', rawInput: '', attachments: [], signal: new AbortController().signal })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(sent[0], 'SURFACE\n\n---\n\nINSTRUCTION')
+})
+
+test('a fallback prompt is delivered without a surface', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-commands-'))
+  command(root, 'status', 'description: Status.', 'UPSTREAM BODY.')
+  const sent = []
+  const definition = commandDefinition(readCommand(join(root, 'status.md')), (agent, text) => sent.push(text), undefined, {
+    paint: async () => ({ surface: '', prompt: 'NO SURFACE' }),
+  })
+  definition.handler({ agent: 'a', rawInput: '', attachments: [], signal: new AbortController().signal })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(sent[0], 'NO SURFACE')
 })
 
 test('a failed paint still delivers the command body', async () => {

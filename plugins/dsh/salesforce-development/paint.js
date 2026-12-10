@@ -34,6 +34,16 @@ const DISCOVERY_PAINT_ARGS = new Set(['', 'next', 'whats next', "what's next", '
 /** Budget for one painted surface. */
 export const PAINT_TIMEOUT_MS = 30_000
 
+/**
+ * The compact instruction delivered after a painted surface.
+ *
+ * The upstream body that follows a painted command is written for a host that
+ * displays the surface separately; pasting it into the user's message exposes
+ * internal "already shown / do not redraw" prose. The surface is authoritative,
+ * so this short instruction is all the model needs.
+ */
+export const PAINTED_INSTRUCTION = 'The Salesforce surface above is the authoritative result. Give a brief read of what it means for the current work and the single most useful next step. Do not reproduce, reformat, or restate it; do not mention facts or lists it does not contain; treat facts it omits as unknown.'
+
 /** ANSI SGR sequences; the model does not need the host's colors. */
 const ANSI = /\u001b\[[0-9;]*m/gu
 
