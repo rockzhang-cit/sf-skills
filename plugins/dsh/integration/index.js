@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { discoverAgents, personaSection } from './lib/agents.js'
 import { discoverCommands, registerCommands } from './lib/commands.js'
 import { discoverSkills, filterSkills, getSkill, toProviderItems } from './lib/skills.js'
-import { projectScoped, projectScopedText } from './lib/project-scope.js'
+import { declaredRoot, projectScoped, projectScopedText } from './lib/project-scope.js'
 
 import { applyPreToolUseGuards } from './guards.js'
 import { applyLifecycle } from './lifecycle.js'
@@ -200,14 +200,15 @@ function publish(ctx, source, config, warn, logger) {
     // Published only inside a Salesforce DX project. A profile serves every
     // project on the machine, so a global catalog would spend thousands of
     // tokens of Salesforce instructions in a session that is not about
-    // Salesforce. `SF_SFDX_PROJECT_ROOT` pins one answer, which is the one case
-    // where the project is known before any session exists.
+    // Salesforce. `SF_SFDX_PROJECT_ROOT` names one project; the scope check
+    // compares the session's directory against it rather than trusting that
+    // the variable is set.
     const always = typeof config.sourceDir === 'string' && config.sourceDir !== ''
     const register = () => ctx.skills.registerProvider(() => projectScoped({
       name: PROVIDER,
       list: async () => toProviderItems(records, PROVIDER, RANK),
       get: async candidate => getSkill(records, candidate, PROVIDER, RANK),
-    }, { always: always || process.env.SF_SFDX_PROJECT_ROOT !== undefined }))
+    }, { always }))
     if (typeof ctx.effect === 'function') ctx.effect(register)
     else register()
     logger?.info?.(`${name}: published ${records.length} skills from ${source}`)
@@ -231,11 +232,13 @@ function publish(ctx, source, config, warn, logger) {
     // section keeps an agent's discipline in a session that did not pick it.
     // But a profile serves every project on the machine: publishing that
     // discipline into an unrelated session spends thousands of prompt
-    // characters on a role nobody selected. A pinned profile — an explicit
-    // sourceDir or SF_SFDX_PROJECT_ROOT — serves one project, so its answer is
-    // unconditional; this matches the skill registration above.
-    const pinned = (typeof config.sourceDir === 'string' && config.sourceDir !== '')
-      || process.env.SF_SFDX_PROJECT_ROOT !== undefined
+    // characters on a role nobody selected. Only an explicit `sourceDir` is a
+    // deployment-time declaration that this profile serves one project;
+    // `SF_SFDX_PROJECT_ROOT` is handled inside the scope check.
+    const pinned = typeof config.sourceDir === 'string' && config.sourceDir !== ''
+    if (pinned) logger?.debug?.(`${name}: sourceDir is configured; personas apply to every session`)
+    const declared = declaredRoot()
+    if (declared !== undefined) logger?.debug?.(`${name}: sessions under ${declared} are in scope regardless of a marker`)
     for (const agent of agents) {
       const section = personaSection(agent, PROVIDER)
       const register = () => ctx.systemPrompt.section({

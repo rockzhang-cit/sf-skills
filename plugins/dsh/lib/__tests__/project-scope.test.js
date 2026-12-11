@@ -64,16 +64,31 @@ test('a scoped provider answers inside a project and nowhere else', async t => {
   }
 })
 
-test('a pinned project answers everywhere', async t => {
+test('an explicit sourceDir answers everywhere', async t => {
   const files = fixture()
   try {
-    // `SF_SFDX_PROJECT_ROOT` names the project explicitly; a profile pinned
-    // that way has one answer, and hiding skills from a session whose directory
-    // is unknown would be worse than showing them.
+    // `config.sourceDir` is a deployment-time declaration: the profile serves
+    // exactly this one project, so the session's directory carries no weight.
     const pinned = projectScoped(alwaysProvider(), { always: true })
     assert.equal((await pinned.list({ cwd: files.other })).length, 1)
     assert.ok(await pinned.get({ name: 'a-skill' }, { cwd: files.other }))
   } finally {
+    files.cleanup()
+  }
+})
+
+test('SF_SFDX_PROJECT_ROOT extends the scope to that root only', async t => {
+  const files = fixture()
+  const previous = process.env.SF_SFDX_PROJECT_ROOT
+  try {
+    process.env.SF_SFDX_PROJECT_ROOT = files.project
+    const scoped = projectScoped(alwaysProvider())
+    assert.equal((await scoped.list({ cwd: files.nested })).length, 1, 'a directory under the root must see its skills')
+    assert.deepEqual(await scoped.list({ cwd: files.other }), [], 'a directory outside the root must see none')
+    assert.deepEqual(await scoped.list({ cwd: `${files.project}2` }), [], 'a sibling with a shared prefix is not inside the root')
+  } finally {
+    if (previous === undefined) delete process.env.SF_SFDX_PROJECT_ROOT
+    else process.env.SF_SFDX_PROJECT_ROOT = previous
     files.cleanup()
   }
 })
@@ -84,6 +99,8 @@ test('the wrapper keeps the provider name it was given', () => {
 
 test('projectScopedText answers per session and honors a pinned profile', () => {
   const files = fixture()
+  const previous = process.env.SF_SFDX_PROJECT_ROOT
+  delete process.env.SF_SFDX_PROJECT_ROOT
   try {
     const text = projectScopedText('PERSONA')
     assert.equal(text({ session: { header: { cwd: files.other } } }), '', 'an unrelated project must see no persona')
@@ -92,6 +109,8 @@ test('projectScopedText answers per session and honors a pinned profile', () => 
     // A pinned profile has one project, so the answer does not depend on the session.
     assert.equal(projectScopedText('PERSONA', { always: true })({ session: { header: { cwd: files.other } } }), 'PERSONA')
   } finally {
+    if (previous === undefined) delete process.env.SF_SFDX_PROJECT_ROOT
+    else process.env.SF_SFDX_PROJECT_ROOT = previous
     files.cleanup()
   }
 })

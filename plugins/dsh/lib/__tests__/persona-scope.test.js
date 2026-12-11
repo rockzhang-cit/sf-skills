@@ -54,8 +54,8 @@ async function personaSections(bundle, config = {}) {
 
 test('a generated bundle hides its personas outside a Salesforce project', async () => {
   const files = fixture()
-  // A machine-wide pin would make every answer unconditional; this case is
-  // about the unpinned profile, so the pin must be absent while it runs.
+  // A machine-wide root would extend the scope; this case is about the
+  // unpinned profile, so the variable must be absent while it runs.
   const previous = process.env.SF_SFDX_PROJECT_ROOT
   delete process.env.SF_SFDX_PROJECT_ROOT
   try {
@@ -73,7 +73,7 @@ test('a generated bundle hides its personas outside a Salesforce project', async
   }
 })
 
-test('a pinned profile keeps its personas everywhere', async () => {
+test('SF_SFDX_PROJECT_ROOT extends the scope to that root, not to every session', async () => {
   const files = fixture()
   const previous = process.env.SF_SFDX_PROJECT_ROOT
   try {
@@ -81,7 +81,33 @@ test('a pinned profile keeps its personas everywhere', async () => {
     const sections = await personaSections('agentforce-adlc')
     assert.ok(sections.length > 0)
     for (const section of sections) {
-      assert.ok(section.text({ session: { header: { cwd: files.other } } }).length > 0, `${section.name} vanished in a pinned profile`)
+      // Inside the declared root: in scope even though the project here also
+      // carries the marker; the sibling directory is the boundary case.
+      assert.ok(section.text({ session: { header: { cwd: files.project } } }).length > 0, `${section.name} vanished inside the declared root`)
+      assert.ok(section.text({ session: { header: { cwd: join(files.project, 'force-app') } } }).length > 0, `${section.name} vanished in a subdirectory of the declared root`)
+      // A directory outside the declared root must still be excluded: the
+      // variable names one project, it does not claim the whole profile.
+      assert.equal(section.text({ session: { header: { cwd: files.other } } }), '', `${section.name} leaked outside the declared root`)
+      assert.equal(section.text({ session: { header: { cwd: `${files.project}2` } } }), '', `${section.name} matched a path prefix rather than a path component`)
+    }
+  } finally {
+    if (previous === undefined) delete process.env.SF_SFDX_PROJECT_ROOT
+    else process.env.SF_SFDX_PROJECT_ROOT = previous
+    files.cleanup()
+  }
+})
+
+test('a profile with an explicit sourceDir keeps its personas everywhere', async () => {
+  const files = fixture()
+  const previous = process.env.SF_SFDX_PROJECT_ROOT
+  try {
+    delete process.env.SF_SFDX_PROJECT_ROOT
+    // `sourceDir` must name a real upstream tree; the bundle's own snapshot is
+    // one. Its presence is the deployment-time declaration under test.
+    const sections = await personaSections('agentforce-adlc', { sourceDir: join(root, 'agentforce-adlc', 'plugin') })
+    assert.ok(sections.length > 0)
+    for (const section of sections) {
+      assert.ok(section.text({ session: { header: { cwd: files.other } } }).length > 0, `${section.name} vanished in a single-project profile`)
     }
   } finally {
     if (previous === undefined) delete process.env.SF_SFDX_PROJECT_ROOT

@@ -323,14 +323,14 @@ function publish(ctx, source, config) {
     // Published only inside a Salesforce DX project. A profile serves every
     // project on the machine, so a global catalog would spend ~15k tokens of
     // Salesforce instructions in a session that is not about Salesforce.
-    // `SF_SFDX_PROJECT_ROOT` pins one answer, which is the one case where the
-    // project is known before any session exists.
+    // `SF_SFDX_PROJECT_ROOT` names one project; the scope check compares the
+    // session's directory against it rather than trusting that it is set.
     const always = typeof config.sourceDir === 'string' && config.sourceDir !== ''
     const register = () => ctx.skills.registerProvider(() => projectScoped({
       name: PROVIDER,
       list: async () => toProviderItems(records, PROVIDER, RANK),
       get: async candidate => getSkill(records, candidate, PROVIDER, RANK),
-    }, { always: always || process.env.SF_SFDX_PROJECT_ROOT !== undefined }))
+    }, { always }))
     if (typeof ctx.effect === 'function') ctx.effect(register)
     else register()
     logger?.info?.(`${name}: published ${records.length} skills from ${source}`)

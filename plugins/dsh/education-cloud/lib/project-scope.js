@@ -16,13 +16,51 @@
  */
 
 import { existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 /** The file that marks a Salesforce DX project root. */
 export const PROJECT_MARKER = 'sfdx-project.json'
 
 /** How far up from a starting directory the probe looks before giving up. */
 export const PROBE_DEPTH = 8
+
+/**
+ * The project root named by the environment, if any.
+ *
+ * `SF_SFDX_PROJECT_ROOT` names one project; it does not say that every session
+ * on the machine belongs to that project. Returning the resolved value lets a
+ * caller compare a session's directory against it instead of trusting its
+ * mere presence.
+ * @returns the absolute root, or undefined when unset or unusable.
+ */
+export function declaredRoot() {
+  const declared = process.env.SF_SFDX_PROJECT_ROOT
+  if (typeof declared !== 'string' || declared === '') return undefined
+  try {
+    return resolve(declared)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether `start` is `root` itself or lies beneath it.
+ *
+ * `path.relative` is used instead of `startsWith` so `C:\Projects\ONEForce2`
+ * is not treated as inside `C:\Projects\ONEForce`.
+ * @param start - the directory to test.
+ * @param root - the declared root.
+ * @returns true when `start` is root or a descendant.
+ */
+export function isWithin(start, root) {
+  if (typeof start !== 'string' || start === '') return false
+  try {
+    const rel = relative(resolve(root), resolve(start))
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  } catch {
+    return false
+  }
+}
 
 /**
  * Whether one directory is inside a Salesforce DX project.
@@ -51,6 +89,34 @@ export function inSalesforceProject(start) {
 }
 
 /**
+ * Whether one directory belongs to this bundle's project.
+ *
+ * `always` is for a deployment-time declaration (`config.sourceDir`): a profile
+ * built for exactly one project. A runtime environment variable is weaker — it
+ * names a root, so it extends where the marker probe may succeed rather than
+ * overriding the session's own directory.
+ * @param start - the session's directory, or `process.cwd()` when unknown.
+ * @param options - `{ always }`, set only for an explicit `sourceDir`.
+ * @returns true when the bundle applies to this directory.
+ */
+export function inScope(start, options = {}) {
+  if (options.always === true) return true
+  if (typeof start !== 'string' || start === '') return false
+  const root = declaredRoot()
+  if (root !== undefined && isWithin(start, root)) return true
+  return inSalesforceProject(start)
+}
+
+/**
+ * The directory a lookup or assembly is about.
+ * @param candidate - `lookup?.cwd`, `session?.header?.cwd`, or nothing.
+ * @returns the directory, falling back to the process directory.
+ */
+function subject(candidate) {
+  return typeof candidate === 'string' && candidate !== '' ? candidate : process.cwd()
+}
+
+/**
  * A system-prompt section's text, evaluated for one session.
  *
  * A profile serves every project on the machine and a plugin row mounts once,
@@ -59,15 +125,15 @@ export function inSalesforceProject(start) {
  * section's `text` on every prompt assembly and drops an empty result, so the
  * persona can answer nothing outside its project.
  * @param text - the persona body.
- * @param options - `{ always }` pins the answer, for a single-project profile.
+ * @param options - `{ always }` pins the answer, for an explicit `sourceDir`.
  * @returns a `text` provider for `ctx.systemPrompt.section`.
  */
 export function projectScopedText(text, options = {}) {
   const always = options.always === true
   return (context = {}) => {
-    if (always) return text
-    const session = context?.session
-    return inSalesforceProject(session?.header?.cwd ?? process.cwd()) ? text : ''
+    const cwd = subject(context?.session?.header?.cwd)
+    if (inScope(cwd, { always })) return text
+    return ''
   }
 }
 
@@ -79,8 +145,7 @@ export function projectScopedText(text, options = {}) {
  * under that session's directory, and a provider decided once at activation
  * cannot see it.
  * @param provider - `{ name, list, get }`.
- * @param options - `{ always }` forces the global answer, for a profile pinned
- *   to one project through `SF_SFDX_PROJECT_ROOT`.
+ * @param options - `{ always }`, set only for an explicit `sourceDir`.
  * @returns the same provider shape, scoped.
  */
 export function projectScoped(provider, options = {}) {
@@ -88,11 +153,11 @@ export function projectScoped(provider, options = {}) {
   return {
     name: provider.name,
     list: async lookup => {
-      if (!always && !inSalesforceProject(lookup?.cwd ?? process.cwd())) return []
+      if (!inScope(subject(lookup?.cwd), { always })) return []
       return provider.list(lookup)
     },
     get: async (candidate, lookup) => {
-      if (!always && !inSalesforceProject(lookup?.cwd ?? process.cwd())) return undefined
+      if (!inScope(subject(lookup?.cwd), { always })) return undefined
       return provider.get(candidate, lookup)
     },
   }
