@@ -1,6 +1,6 @@
 {
   "name": "@rockzhang/dsh-sf-experience-cms",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": false,
   "description": "Author and source media for Experience Cloud content: apply CMS branding, generate CMS content, search existing Salesforce CMS or Data 360 media, and search and download ethically licensed stock imagery through Salesforce media-management tooling. Use when producing or branding CMS content for a Digital Experience site, locating an existing content asset, or finding a stock image for a page. Also render accessible CMS-managed images, video, audio, and documents in React experiences.",
   "type": "module",
