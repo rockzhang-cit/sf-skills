@@ -48,6 +48,39 @@ export const PAINTED_INSTRUCTION = 'The Salesforce surface above is the authorit
 const ANSI = /\u001b\[[0-9;]*m/gu
 
 /**
+ * The label line that replaces `welcome`'s block-art banner.
+ *
+ * DSH renders a message body in its proportional UI font, so the upstream's
+ * six-line FIGlet lockup (and the dotted raster) loses its columns. A fenced
+ * block does not help: DSH does not parse user-message Markdown. The banner is
+ * therefore dropped and its identity becomes one readable line.
+ */
+export const WELCOME_LABEL = 'Salesforce Development'
+
+/**
+ * Replace the upstream block-art banner with a plain label.
+ *
+ * Only `welcome` paints art. The art is every contiguous run of block and
+ * box-drawing lines at the top of the surface, plus the letter-spaced wordmark
+ * line beneath it; everything after (plugin counts, org, project, nudge) is
+ * already plain text and is kept as-is.
+ * @param command - the painted command.
+ * @param surface - the ANSI-stripped surface.
+ * @returns the surface with the banner replaced by {@link WELCOME_LABEL}.
+ */
+export function withoutBanner(command, surface) {
+  const text = String(surface ?? '')
+  if (command !== 'welcome') return text
+  const lines = text.split('\n')
+  const isArt = line => /^[\s█╗╔╚╝═║]+$/u.test(line) && /[█╗╔╚╝═]/u.test(line)
+  const isWordmark = line => /^\s*h\s*e\s*a\s*d\s+l\s*e\s*s\s*s\s*·/u.test(line)
+  let cut = 0
+  while (cut < lines.length && (lines[cut].trim() === '' || isArt(lines[cut]) || isWordmark(lines[cut]))) cut += 1
+  if (cut === 0) return text
+  return [WELCOME_LABEL, ...lines.slice(cut)].join('\n').replace(/^\n+/u, '')
+}
+
+/**
  * Whether one command invocation expects a painted surface.
  *
  * `/discover` paints only its render-only modes; `--json`, `journey inspect`,
@@ -72,7 +105,7 @@ export function paintExpected(command, args) {
  * broken paint must not break the command.
  * @param ctx - the plugin context, for `ctx.shell`.
  * @param options - `{ source, config, command, args, cwd, sessionId }`.
- * @returns the surface with ANSI stripped, or '' when the script says nothing.
+ * @returns the surface with its banner replaced by a label, or '' when silent.
  */
 export async function runCommandPaint(ctx, options) {
   const source = options.source
@@ -95,8 +128,11 @@ export async function runCommandPaint(ctx, options) {
       timeoutMs: PAINT_TIMEOUT_MS,
       stdin: JSON.stringify(payload),
       // NO_COLOR keeps the surface readable as model context; the upstream
-      // renderer honors it.
-      env: { ...hookEnv(options.config ?? {}, source), NO_COLOR: '1' },
+      // renderer honors it. `SF_AGENT_CLIENT=claude` pins the host identity:
+      // the "codex" branch substitutes the dotted raster in `_plain_lockup()`,
+      // whose top and bottom rows are ragged, while the Claude branch keeps the
+      // 81-column FIGlet art that lines up.
+      env: { ...hookEnv(options.config ?? {}, source), NO_COLOR: '1', SF_AGENT_CLIENT: 'claude' },
     })
     const execution = await shell.execute(spec)
     const result = await execution.result()
@@ -104,7 +140,7 @@ export async function runCommandPaint(ctx, options) {
       ctx.logger?.warn?.(`paint: "${options.command}" exited ${String(result.exitCode)}`)
       return ''
     }
-    return hookText(String(result.stdout?.text ?? '')).replace(ANSI, '').trim()
+    return withoutBanner(options.command, hookText(String(result.stdout?.text ?? '')).replace(ANSI, '').trim())
   } catch (error) {
     ctx.logger?.warn?.(`paint: "${options.command}" could not run: ${error instanceof Error ? error.message : String(error)}`)
     return ''
