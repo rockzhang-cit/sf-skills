@@ -269,3 +269,5 @@ dev/
 dsh-mcp-session-cwd-discussion.md
 # The parity audit is a working note; its findings are tracked separately.
 docs/dsh/2026-12-10-salesforce-development-parity-audit.md
+# The persona-scope defect note is a working note, not code.
+docs/dsh/2026-12-11-agent-persona-scope-defect.md

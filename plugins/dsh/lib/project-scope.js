@@ -51,6 +51,27 @@ export function inSalesforceProject(start) {
 }
 
 /**
+ * A system-prompt section's text, evaluated for one session.
+ *
+ * A profile serves every project on the machine and a plugin row mounts once,
+ * so an unconditionally registered persona lands in front of a session that is
+ * not about this plugin and never selected that agent. DSH evaluates a
+ * section's `text` on every prompt assembly and drops an empty result, so the
+ * persona can answer nothing outside its project.
+ * @param text - the persona body.
+ * @param options - `{ always }` pins the answer, for a single-project profile.
+ * @returns a `text` provider for `ctx.systemPrompt.section`.
+ */
+export function projectScopedText(text, options = {}) {
+  const always = options.always === true
+  return (context = {}) => {
+    if (always) return text
+    const session = context?.session
+    return inSalesforceProject(session?.header?.cwd ?? process.cwd()) ? text : ''
+  }
+}
+
+/**
  * Wrap a provider so it answers only inside a Salesforce DX project.
  *
  * The provider is registered either way and reports an empty catalog outside a

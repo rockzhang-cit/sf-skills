@@ -15,7 +15,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { inSalesforceProject, projectScoped } from '../project-scope.js'
+import { inSalesforceProject, projectScoped, projectScopedText } from '../project-scope.js'
 
 /** A throwaway tree: one DX project, one directory outside it. */
 function fixture() {
@@ -80,4 +80,18 @@ test('a pinned project answers everywhere', async t => {
 
 test('the wrapper keeps the provider name it was given', () => {
   assert.equal(projectScoped(alwaysProvider()).name, 'sf-test')
+})
+
+test('projectScopedText answers per session and honors a pinned profile', () => {
+  const files = fixture()
+  try {
+    const text = projectScopedText('PERSONA')
+    assert.equal(text({ session: { header: { cwd: files.other } } }), '', 'an unrelated project must see no persona')
+    assert.equal(text({ session: { header: { cwd: files.project } } }), 'PERSONA')
+    assert.equal(text({ session: { header: { cwd: files.nested } } }), 'PERSONA', 'a nested directory is still inside')
+    // A pinned profile has one project, so the answer does not depend on the session.
+    assert.equal(projectScopedText('PERSONA', { always: true })({ session: { header: { cwd: files.other } } }), 'PERSONA')
+  } finally {
+    files.cleanup()
+  }
 })

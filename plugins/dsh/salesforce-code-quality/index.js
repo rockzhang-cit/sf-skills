@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { discoverAgents, personaSection } from './lib/agents.js'
 import { discoverCommands, registerCommands } from './lib/commands.js'
 import { discoverSkills, filterSkills, getSkill, toProviderItems } from './lib/skills.js'
-import { projectScoped } from './lib/project-scope.js'
+import { projectScoped, projectScopedText } from './lib/project-scope.js'
 
 import { applyPreToolUseGuards } from './guards.js'
 import { applyLifecycle } from './lifecycle.js'
@@ -229,9 +229,19 @@ function publish(ctx, source, config, warn, logger) {
   if (typeof ctx.systemPrompt?.section === 'function') {
     // The presets themselves are declared in cordis.patch.yml; the persona
     // section keeps an agent's discipline in a session that did not pick it.
+    // But a profile serves every project on the machine: publishing that
+    // discipline into an unrelated session spends thousands of prompt
+    // characters on a role nobody selected. A pinned profile — an explicit
+    // sourceDir or SF_SFDX_PROJECT_ROOT — serves one project, so its answer is
+    // unconditional; this matches the skill registration above.
+    const pinned = (typeof config.sourceDir === 'string' && config.sourceDir !== '')
+      || process.env.SF_SFDX_PROJECT_ROOT !== undefined
     for (const agent of agents) {
       const section = personaSection(agent, PROVIDER)
-      const register = () => ctx.systemPrompt.section(section)
+      const register = () => ctx.systemPrompt.section({
+        ...section,
+        text: projectScopedText(section.text, { always: pinned }),
+      })
       if (typeof ctx.effect === 'function') ctx.effect(register)
       else register()
     }
