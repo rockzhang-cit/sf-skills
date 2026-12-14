@@ -62,6 +62,11 @@ test('the release workflow stays a workflow GitHub can dispatch', () => {
   assert.ok(Object.hasOwn(workflow, 'on'))
   assert.deepEqual(workflow.on.push.tags, ['dsh-v*'])
   assert.equal(workflow.on.workflow_dispatch.inputs['dry-run'].type, 'boolean')
+  assert.equal(workflow.on.workflow_dispatch.inputs.bundle.type, 'string')
   assert.equal(workflow.permissions['id-token'], 'write')
-  assert.ok(Array.isArray(workflow.jobs.stage.steps) && workflow.jobs.stage.steps.length >= 5)
+  // Verification lives in `prepare`, staging runs once per bundle in `stage`.
+  assert.ok(Array.isArray(workflow.jobs.prepare.steps) && workflow.jobs.prepare.steps.length >= 5)
+  assert.ok(Array.isArray(workflow.jobs.stage.steps) && workflow.jobs.stage.steps.length >= 4)
+  assert.deepEqual(workflow.jobs.stage.needs, 'prepare')
+  assert.equal(workflow.jobs.stage.strategy['fail-fast'], false)
 })

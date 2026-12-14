@@ -2,7 +2,15 @@ name: Release DSH plugins
 
 # Staged publishing puts each tarball in a review queue; a maintainer approves
 # it with `npm stage approve <id>` before anything becomes installable. That is
-# why this job needs an OIDC token and no long-lived npm secret.
+# why this workflow needs an OIDC token and no long-lived npm secret.
+#
+# One matrix job per bundle, not one loop over all 22. GitHub can re-run failed
+# jobs but not individual steps, so this is what makes a partial failure
+# retryable: "Re-run failed jobs" stages only the bundles that did not land.
+# A full re-run would try the successful ones again and fail on duplicates.
+#
+# Set the `bundle` input on a manual run to stage exactly one package — the same
+# recovery without re-running the rest of the matrix.
 'on':
   push:
     tags: ['dsh-v*']
@@ -12,6 +20,10 @@ name: Release DSH plugins
         description: 'Only verify the packages, do not stage them'
         type: boolean
         default: true
+      bundle:
+        description: 'Stage only this bundle (empty = every bundle)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -22,8 +34,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  stage:
+  # Verify once — the tag matches every manifest and every tarball is
+  # publishable — then hand the matrix its list of bundle directories.
+  prepare:
     runs-on: ubuntu-latest
+    outputs:
+      bundles: ${{ steps.list.outputs.bundles }}
+      version: ${{ steps.release.outputs.version }}
+      dry_run: ${{ steps.release.outputs.dry_run }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -32,9 +50,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
-
-      # Staged publishing arrived in npm 11.15.0.
-      - run: npm install -g npm@^11.15.0
 
       - name: Resolve the release version
         id: release
@@ -61,46 +76,78 @@ jobs:
           RELEASE_TAG: dsh-v${{ steps.release.outputs.version }}
         run: node plugins/dsh/tools/dsh-convert/verify-publish.mjs
 
-      - name: Stage the bundles
-        if: steps.release.outputs.dry_run != 'true'
+      - name: List the bundles to stage
+        id: list
+        env:
+          ONLY_BUNDLE: ${{ inputs.bundle }}
+        run: |
+          set -euo pipefail
+          bundles="$(node --input-type=module -e '
+            import { bundleDirs } from "./plugins/dsh/tools/dsh-convert/verify-publish.mjs"
+            import { basename } from "node:path"
+            const only = (process.env.ONLY_BUNDLE ?? "").trim()
+            const names = bundleDirs().map(dir => basename(dir))
+            const selected = only === "" ? names : names.filter(name => name === only)
+            if (selected.length === 0) {
+              console.error(`release-dsh: no bundle named "${only}"`)
+              process.exit(1)
+            }
+            process.stdout.write(JSON.stringify(selected))
+          ')"
+          echo "bundles=$bundles" >> "$GITHUB_OUTPUT"
+
+  stage:
+    needs: prepare
+    if: needs.prepare.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    name: Stage ${{ matrix.bundle }}
+    strategy:
+      # One failure must not cancel the siblings; the failed entry is the only
+      # one a retry re-runs.
+      fail-fast: false
+      # npm's registry and Sigstore tlog rate limits dislike 22 at once.
+      max-parallel: 4
+      matrix:
+        bundle: ${{ fromJSON(needs.prepare.outputs.bundles) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+
+      # Staged publishing arrived in npm 11.15.0.
+      - run: npm install -g npm@^11.15.0
+
+      - name: Stage ${{ matrix.bundle }}
+        working-directory: plugins/dsh/${{ matrix.bundle }}
         run: |
           set -uo pipefail
-          staged=""
-          failed_list=""
-          failed=0
-          for dir in $(node -e "import('./plugins/dsh/tools/dsh-convert/verify-publish.mjs').then(m => console.log(m.bundleDirs().join('\n')))"); do
-            name="$(node -p "require(process.argv[1] + '/package.json').name" "$dir")"
-            echo "::group::staging $name"
-            # Each bundle stands alone: one refusal (a bundle whose trusted
-            # publisher is not configured, or a registry rate limit) must not
-            # discard the bundles that follow it.
-            if out="$(cd "$dir" && npm stage publish --access public 2>&1)"; then
-              echo "$out"
-              id="$(printf '%s' "$out" | grep -Eio 'stage[- ]id[: ]+[A-Za-z0-9-]+' | head -1 | sed -E 's/.*[: ]//' || true)"
-              staged="${staged}- \`$name\` stage id: ${id:-see log}"$'\n'
-            else
-              echo "$out"
-              failed=$((failed + 1))
-              reason="$(printf '%s' "$out" | grep -Eo 'E[0-9]{3}' | head -1 || true)"
-              failed_list="${failed_list}- \`$name\` failed${reason:+ ($reason)}"$'\n'
-            fi
-            echo "::endgroup::"
-          done
-          {
-            echo "### Staged releases for \`dsh-v${{ steps.release.outputs.version }}\`"
-            echo ""
-            echo "${staged:-nothing was staged}"
-            if [ -n "$failed_list" ]; then
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          echo "::group::staging $name@$version"
+          if out="$(npm stage publish --access public 2>&1)"; then
+            echo "$out"
+            id="$(printf '%s' "$out" | grep -Eio 'stage[- ]id[: ]+[A-Za-z0-9-]+' | head -1 | sed -E 's/.*[: ]//' || true)"
+            {
+              echo "### Staged: \`$name@$version\`"
               echo ""
-              echo "### Bundles that were not staged"
+              echo "stage id: \`${id:-see log}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "$out"
+            reason="$(printf '%s' "$out" | grep -Eo 'E[0-9]{3}|TLOG_[A-Z_]+' | head -1 || true)"
+            {
+              echo "### Failed: \`$name@$version\`"
               echo ""
-              echo "${failed_list}"
+              echo "${reason:-see log}"
               echo ""
-              echo "A bundle needs its trusted publisher before OIDC can stage it:"
-              echo 'Trusted publishers are bound with `npm trust github <package> --file release-dsh.yml --repo ${{ github.repository }} --allow-stage-publish`.'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$failed" -gt 0 ]; then
-            echo "::error::$failed bundle(s) were not staged; see the job summary."
+              echo "Re-run this matrix job, or dispatch with \`bundle: ${GITHUB_ACTIONS_MATRIX_BUNDLE}\`."
+            } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          echo "::endgroup::"
+        env:
+          GITHUB_ACTIONS_MATRIX_BUNDLE: ${{ matrix.bundle }}

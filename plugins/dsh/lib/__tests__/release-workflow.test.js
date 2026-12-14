@@ -37,15 +37,29 @@ test('release workflow verifies the packages before staging them', () => {
 })
 
 
-test('staging one bundle never aborts the remaining bundles', () => {
+test('each bundle is its own matrix job, so a failure is retryable', () => {
   const wf = workflow()
-  const stageStep = wf.slice(wf.indexOf('name: Stage the bundles'))
-  assert.ok(
-    /if npm stage publish/u.test(stageStep) || /(?:'npm stage publish|\|\| )/u.test(stageStep),
-    'a failing bundle must be caught, because a partially trusted set would otherwise lose every later bundle'
-  )
-  assert.match(stageStep, /failed=\$\(\(failed \+ 1\)\)|failed=1|FAILED/u, 'the step must count failures')
-  assert.match(stageStep, /exit 1/u, 'the step must still fail the job at the end when any bundle failed')
+  // GitHub re-runs failed jobs, not steps. One job per bundle is what makes a
+  // partial failure recoverable with "Re-run failed jobs".
+  assert.match(wf, /strategy:/u)
+  assert.match(wf, /fail-fast:\s*false/u)
+  assert.match(wf, /matrix:\s*\n\s*bundle:\s*\$\{\{\s*fromJSON\(needs\.prepare\.outputs\.bundles\)\s*\}\}/u)
+  assert.match(wf, /needs:\s*prepare/u)
+  assert.match(wf, /name:\s*Stage\s+\$\{\{\s*matrix\.bundle\s*\}\}/u)
+})
+
+test('the matrix is built from bundleDirs(), not a hand-written list', () => {
+  const wf = workflow()
+  assert.match(wf, /bundleDirs\(\)/u, 'the prepare job must ask verify-publish for the bundles')
+  assert.match(wf, /basename\(dir\)/u, 'matrix entries are bundle slugs, not absolute paths')
+  assert.match(wf, /fromJSON\(needs\.prepare\.outputs\.bundles\)/u)
+})
+
+test('a manual run can target one bundle', () => {
+  const wf = workflow()
+  assert.match(wf, /bundle:/u)
+  assert.match(wf, /ONLY_BUNDLE:/u)
+  assert.match(wf, /names\.filter\(name => name === only\)/u)
 })
 
 
@@ -63,13 +77,10 @@ test('a manual run can stage, so the release path is reachable without a tag', (
 })
 
 
-test('staging steps accept the absolute bundle paths bundleDirs() returns', () => {
+test('the stage job runs inside its own bundle directory', () => {
   const wf = workflow()
-  assert.ok(
-    !/require\('\.\/\$dir\/package\.json'\)/u.test(wf),
-    'bundleDirs() returns absolute paths, so prefixing ./ makes require fail in CI'
-  )
-  assert.match(wf, /require\(process\.argv\[1\] \+ '\/package\.json'\)|require\(process\.argv\[1\]/u)
+  assert.match(wf, /working-directory:\s*plugins\/dsh\/\$\{\{\s*matrix\.bundle\s*\}\}/u)
+  assert.ok(!/require\('\.\/\$dir\/package\.json'\)/u.test(wf), 'the per-bundle job must not rebuild a path from a shell variable')
 })
 
 

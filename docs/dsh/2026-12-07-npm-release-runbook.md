@@ -125,6 +125,18 @@ node tools/release.mjs --check
 
 手动触发（`workflow_dispatch`）默认 `dry-run: true`，只跑校验不 stage，用于演练。
 
+### 失败重试
+
+workflow 是 **每个 bundle 一个 matrix job**（`fail-fast: false`），不是一个大循环。
+某个包失败时：
+
+- 在 Actions 页对该 run 选 **Re-run failed jobs**：只重跑失败的 matrix 项，已成功的不再
+  `npm stage publish`（避免重复 stage）；
+- 或手动 `Run workflow`，把 `bundle` 输入填成单个 slug（如 `commerce-b2b`），只发这一个包；
+  `bundle` 留空则发全部 22 个。
+
+`max-parallel: 4` 是刻意压低并发，减少 npm registry 与 Sigstore tlog 的限流/500。
+
 ## 什么时候会失败
 
 | 现象 | 原因 | 处理 |
